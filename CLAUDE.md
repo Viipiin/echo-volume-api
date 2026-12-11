@@ -29,3 +29,8 @@ README → Diagnostics lists what each code means.
 - `npm test` (Node's built-in runner; files in `test/`). New modules go in `package.json` `build.files`.
 - Installer: `npm run build:all` → `dist-installer/Echo-Volume-Setup-<version>.exe`. Bump the version in `package.json` and
   the first entry of `release-notes.js` together.
+- `EBUSY` on `dist-installer\win-unpacked.tmp`: VS Code often holds a file there, and `npm run unlock` would close VS
+  Code. Don't run it from inside VS Code; build the Setup into a fresh folder instead:
+  `npx electron-builder --win portable --config installer/electron-builder.json -c.directories.output=dist-installer-<version>`.
+- Running the built app from a terminal inside VS Code: unset `ELECTRON_RUN_AS_NODE` first (VS Code sets it), or the
+  app runs as plain Node and exits at once with code 0.
