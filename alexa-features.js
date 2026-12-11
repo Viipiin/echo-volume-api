@@ -6,12 +6,13 @@ const os = require('os');
 const crypto = require('crypto');
 const express = require('express');
 const QRCode = require('qrcode');
+const { ALERT_READBACK_MS } = require('./diagnostics-checks');
 
 module.exports = function features(ctx) {
   const {
     alexa, p, sequence, resolveDevice, groupMembers, groupMember, commandDevice, textCommand, speakers, musicDevice,
     musicItem, art, store, saveStore, events, CFG, httpErr, wrap, volumeCache, nowCache, syncLan, isLocal, lanKey, musicCountry,
-    stopPlaylist, activity,
+    stopPlaylist, activity, diag, diagPlayer,
   } = ctx;
   const router = express.Router();
   const asSequence = (startNode) => ({ '@type': 'com.amazon.alexa.behaviors.model.Sequence', startNode });
@@ -73,7 +74,13 @@ module.exports = function features(ctx) {
       'ws-disconnect': () => broadcast('push', { connected: false }),
     };
     for (const [name, fn] of Object.entries(handlers)) {
-      alexa.on(name, (d) => { try { fn(d || {}); } catch (e) { console.log(`Push update ${name} failed:`, e.message); } });
+      alexa.on(name, (d) => {
+        diag.record('push', { name, ...(d && typeof d === 'object' ? d : {}) }, { device: d?.deviceSerialNumber || null, src: 'push' });
+        try { fn(d || {}); } catch (e) {
+          console.log(`Push update ${name} failed:`, e.message);
+          diag.record('error', { where: `push ${name}`, message: e.message }, { device: d?.deviceSerialNumber || null, src: 'push' });
+        }
+      });
     }
   }
 
@@ -112,6 +119,7 @@ module.exports = function features(ctx) {
     clearTimeout(songTimer);
     songTimer = setTimeout(async () => {
       const i = (await p((cb) => alexa.getPlayerInfo(serial, cb)).catch(() => null))?.playerInfo;
+      diagPlayer(serial, i, 'song-check');
       const title = i?.infoText?.title;
       if (!title || i.state !== 'PLAYING' || lastSong[serial] === title) return;
       lastSong[serial] = title;
@@ -195,7 +203,10 @@ module.exports = function features(ctx) {
   }
   function refreshAlertsSoon(ms = 2000) {
     clearTimeout(alertsTimer);
-    alertsTimer = setTimeout(() => refreshAlerts().catch((e) => console.log('Alarms & timers refresh failed:', e.message)), ms);
+    alertsTimer = setTimeout(() => refreshAlerts().catch((e) => {
+      console.log('Alarms & timers refresh failed:', e.message);
+      diag.record('error', { where: 'alarms & timers refresh', message: e.message }, { src: 'alerts' });
+    }), ms);
   }
   // A notification on the PC when a timer or alarm goes off (the Echo rings as usual). And, `countdown` seconds
   // before anything ends, a "countdown" event: the desktop app wakes its corner card (desktop/main.js), which reads
@@ -267,8 +278,29 @@ module.exports = function features(ctx) {
     if (!n) throw httpErr(404, 'Not found any more. Refresh the list.');
     return n;
   };
+  // For the diagnostics record: the list read again a while after a Stop, or after a Cancel in an alert's last
+  // seconds: still ringing? back in the list? (the only Amazon request the record adds; both are rare)
+  function alertReadback(after, serial, alertId, delay) {
+    setTimeout(async () => {
+      try {
+        await refreshAlerts();
+        const now = Date.now(), list = alertList();
+        const mine = (a) => a.device === serial && a.status === 'ON' && (!alertId || a.id === alertId);
+        diag.record('alert', { what: 'readback', after, alertId, listed: !!alertId && list.some((a) => a.id === alertId),
+          ringing: list.some((a) => mine(a) && a.at && a.at <= now) }, { device: serial, src: 'alerts' });
+      } catch (e) { diag.record('error', { where: 'alert readback', message: e.message }, { device: serial, src: 'alerts' }); }
+    }, delay).unref?.();
+  }
+  // A Cancel or switch-off made this close to the end may lose the race with the Echo, which rings from its own copy
+  const LATE_CANCEL_MS = 30000;
+  function recordCancel(what, n) {
+    const a = normAlert(n) || {};
+    diag.record('alert', { what, alertId: n.id, type: a.type, at: a.at || null }, { device: n.deviceSerialNumber, src: 'alerts', ref: activity.current()?.id || null });
+    if (a.at && a.at - Date.now() < LATE_CANCEL_MS) alertReadback('cancel', n.deviceSerialNumber, n.id, Math.max(ALERT_READBACK_MS, a.at - Date.now() + ALERT_READBACK_MS));
+  }
   router.post('/alerts/delete', wrap(async (req, res) => {
     const n = rawAlert(req.body?.id);
+    recordCancel('cancel', n);
     await p((cb) => alexa.deleteNotification(n, cb));
     alertsRaw = alertsRaw.filter((x) => x !== n);
     scheduleAlerts();
@@ -282,13 +314,17 @@ module.exports = function features(ctx) {
   router.post('/alerts/stop', wrap(async (req, res) => {
     const d = alexa.serialNumbers[req.body?.device];
     if (!d || d.deviceFamily === 'VOX') throw httpErr(400, 'Stop it in the Alexa app: that one rings on your phone');
+    const ringing = alertList().find((a) => a.device === d.serialNumber && a.status === 'ON' && a.at && a.at <= Date.now() + 2000);
+    diag.record('alert', { what: 'stop', alertId: ringing?.id || null, type: ringing?.type || null, at: ringing?.at || null }, { device: d.serialNumber, src: 'alerts', ref: activity.current()?.id || null });
     await textCommand(d, 'stop');
     refreshAlertsSoon(2500);
+    alertReadback('stop', d.serialNumber, ringing?.id || null, ALERT_READBACK_MS);
     res.json({ stopped: true, device: d.accountName });
   }));
   router.post('/alerts/toggle', wrap(async (req, res) => {
     const n = rawAlert(req.body?.id);
     if (ALERT_TYPES[n.type] !== 'alarm') throw httpErr(400, 'Only alarms can be switched on or off');
+    if (!req.body?.on) recordCancel('toggle', n);
     await p((cb) => alexa.changeNotification(n, !!req.body?.on, cb));
     refreshAlertsSoon(1500);
     res.json({ on: !!req.body?.on });

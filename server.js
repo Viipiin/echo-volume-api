@@ -39,6 +39,46 @@ const PACE_MS = Number(process.env.COMMAND_GAP_MS || 1500);
 const events = new (require('events'))(); // 'listening', 'listen-error', 'login-needed', 'ready', 'log'
 // Activity log (activity-log.js): what was asked, what went to Amazon, what happened; shown on the Activity screen
 const { createActivityLog, matchReplies, parseCommand, BAD_REPLY } = require('./activity-log');
+// Diagnostics record (diagnostics.js): what the Echos actually did, next to what was asked for, checked for known
+// problems as it goes (diagnostics-checks.js); read with scripts/diag-report.js or /api/diagnostics/report
+const { createDiagnostics } = require('./diagnostics');
+const { createChecks, HELD_MS } = require('./diagnostics-checks');
+const diagReport = require('./diagnostics-report');
+let checks = null;
+const diag = createDiagnostics({ dir: path.join(DATA_DIR, 'diagnostics'), onEvent: (e) => checks?.onEvent(e) });
+checks = createChecks({ emit: (code, severity, text, evidence, device) => diag.record('finding', { code, severity, text, evidence }, { device, src: 'check' }) });
+setInterval(() => checks.tick(Date.now()), 5000).unref();
+process.on('exit', () => diag.flushSync());
+diag.record('system', { what: 'start', version: require('./package.json').version });
+const serialOf = (name) => (name && Object.values(alexa.serialNumbers || {}).find((d) => d.accountName === name)?.serialNumber) || null;
+// What the Echo reports, kept only when something changed (state, song, or the position jumping): the same song
+// read every 5 s would otherwise fill the record
+const diagLast = {}; // serial → last snapshot recorded
+function diagPlayer(serial, i, via) {
+  if (!serial || !i) return;
+  const s = { state: i.state || null, title: i.infoText?.title || null, artist: i.infoText?.subText1 || null,
+    pos: i.progress?.mediaProgress ?? null, len: i.progress?.mediaLength ?? null, provider: i.provider?.providerName || null, via };
+  const l = diagLast[serial], now = Date.now();
+  const expected = l?.pos == null ? null : l.pos + (l.state === 'PLAYING' ? (now - l.at) / 1000 : 0);
+  if (l && l.state === s.state && l.title === s.title && (s.pos == null || expected == null || Math.abs(s.pos - expected) <= 15)) return;
+  diagLast[serial] = { ...s, at: now };
+  diag.record('player', s, { device: serial, src: via });
+}
+// Activity entries change many times: each is recorded once when it finishes, and once when Alexa's reply is found
+const diagSeen = new Set();
+function diagEntry(e) {
+  if (diagSeen.size > 5000) diagSeen.clear();
+  const device = serialOf(e.device);
+  if (e.status !== 'running' && !diagSeen.has(e.id)) {
+    diagSeen.add(e.id);
+    diag.record('command', { id: e.id, title: e.title, status: e.status, source: e.source, ms: e.ms ?? null,
+      waitedMax: Math.max(0, ...(e.calls || []).map((c) => c.waited || 0)), error: e.error || null }, { device, src: e.source, ref: e.id });
+  }
+  if (e.alexa && !diagSeen.has(`${e.id}|reply`)) {
+    diagSeen.add(`${e.id}|reply`);
+    diag.record('reply', { id: e.id, title: e.title, heard: e.alexa.heard, said: e.alexa.said, bad: BAD_REPLY.test(e.alexa.said || '') }, { device, src: 'voice-history', ref: e.id });
+  }
+}
 const logChanged = new Map(); // entries changed in the last moment: sent to open pages twice a second at most
 let logFlush = null;
 const activity = createActivityLog({
@@ -47,18 +87,23 @@ const activity = createActivityLog({
   onChange: (e) => {
     logChanged.set(e.id, e);
     logFlush ||= setTimeout(() => { logFlush = null; events.emit('log', [...logChanged.values()]); logChanged.clear(); }, 500);
+    if (e.kind !== 'amazon') diagEntry(e);
   },
 });
 process.on('exit', () => activity.flush());
 const limiter = amazonGate.createLimiter({
   baseGap: PACE_MS,
-  log: (m) => { console.log('⚠ ' + m); if (/normally again/.test(m)) activity.event({ source: 'amazon', kind: 'amazon', title: m }); },
+  log: (m) => {
+    console.log('⚠ ' + m);
+    if (/normally again/.test(m)) { activity.event({ source: 'amazon', kind: 'amazon', title: m }); diag.record('gate', { what: 'recovered', gapMs: limiter.status().gapMs }, { src: 'gate' }); }
+  },
 });
 // Voice-style commands and music requests: Alexa's reply is looked up in voice history afterwards (checkReplies)
 amazonGate.attach(alexa, limiter, {
   context: () => activity.current(),
   onCall: (info, entry) => {
     activity.amazonCall(info, entry);
+    if (info.waited > HELD_MS) diag.record('gate', { what: 'held', waited: info.waited, path: info.path, gapMs: limiter.status().gapMs }, { device: serialOf(entry?.device), src: 'gate', ref: entry?.id || null });
     if (info.kind === 'command' && entry && /^\/api\/behaviors\/preview/.test(info.path) && /Alexa\.TextCommand|PlaySearchPhrase/.test(info.body || '')) {
       const cmd = parseCommand(info.body);
       if (cmd.serial) { activity.expectReply(cmd.serial, entry, cmd.text); scheduleReplies(); }
@@ -104,6 +149,7 @@ const startAlexa = () => alexa.init({
     if (amazonGate.THROTTLE_LOG.test(m)) {
       limiter.throttled();
       const wait = Math.round(Number(m.match(/in (\d+)ms/)?.[1] || 0) / 1000);
+      diag.record('gate', { what: 'throttled', waited: wait * 1000, gapMs: limiter.status().gapMs }, { device: serialOf(activity.current()?.device), src: 'gate', ref: activity.current()?.id || null });
       activity.event({ source: 'amazon', kind: 'amazon', status: 'problem',
         title: `Amazon throttled a request: held ${wait}s before one retry. Commands now ${limiter.status().gapMs / 1000}s apart for a while` });
     } else activity.event({ source: 'amazon', kind: 'amazon', status: 'problem', title: 'Amazon answered "503 unavailable": retried once' });
@@ -121,6 +167,8 @@ const startAlexa = () => alexa.init({
   ready = true;
   events.emit('ready');
   activity.event({ source: 'amazon', kind: 'amazon', title: `Signed in to Alexa: ${Object.keys(alexa.serialNumbers).length} devices` });
+  diag.record('system', { what: 'ready', version: require('./package.json').version,
+    devices: Object.fromEntries(Object.entries(alexa.serialNumbers).map(([s, d]) => [s, d.accountName])) }, { src: 'system' });
   console.log('✔ Connected to Alexa. Devices:');
   for (const s of Object.keys(alexa.serialNumbers)) {
     const d = alexa.serialNumbers[s];
@@ -334,6 +382,21 @@ app.get('/api/activity/export', (_req, res) => {
   res.json({ exported: new Date().toISOString(), entries: activity.all(), reads: activity.readStats(24 * 30) });
 });
 app.get('/api/activity/reads', (req, res) => res.json(activity.readStats(Math.max(1, Math.min(24 * 30, Number(req.query.hours) || 24)))));
+// Diagnostics: findings with the events around them (?since=24h|7d|<date>&device=Sonu), and the raw record
+const diagTime = (v, fallback) => {
+  if (v == null || v === '') return fallback;
+  try { return diagReport.parseSince(v); } catch (e) { throw httpErr(400, e.message); }
+};
+app.get('/api/diagnostics/report', wrap(async (req, res) => {
+  await diag.flush();
+  res.json(diagReport.summarize(diagReport.readEvents(diag.dir, { since: diagTime(req.query.since, Date.now() - 86400000), device: req.query.device || null })));
+}));
+app.get('/api/diagnostics/timeline', wrap(async (req, res) => {
+  await diag.flush();
+  let list = diagReport.readEvents(diag.dir, { since: diagTime(req.query.from, Date.now() - 3600000), until: diagTime(req.query.to, Date.now()), device: req.query.device || null });
+  if (req.query.kind) list = list.filter((e) => e.kind === req.query.kind);
+  res.json({ events: list.slice(-2000) });
+}));
 app.get('/api/activity/:id', (req, res) => {
   const e = activity.get(req.params.id);
   if (!e) return res.status(404).json({ error: 'Not in the log (older than 30 days, or cleared)' });
@@ -702,6 +765,7 @@ function stopPlaylist(serial, reason = 'replaced') {
   if (!plRun || (serial && plRun.serial !== serial)) return;
   const run = plRun;
   plRun = null; clearInterval(plTimer); plTimer = null; clearTimeout(fadeTimer);
+  diag.record('queue', { what: 'stopped', reason, idx: run.index, title: run.title, station: !!run.station }, { device: run.serial, src: 'queue', ref: run.logParent });
   try { run.onEnd?.(run, reason); } catch (e) { console.log('Queue end hook failed:', e.message); }
 }
 // fadeIn: the volume to bring the song up to once it plays (it starts quiet, at the end of a crossfade)
@@ -735,9 +799,14 @@ async function playlistPlayItem(dev, list, index, fadeIn, item, logParent) {
   item.before = was && Date.now() - was.at < 30000 && was.info?.state === 'PLAYING' ? was.info.infoText?.title || null : null;
   run.prevTitle = run.prevTitle || item.before;
   item.sentAt = null; // set once the play command has gone (Amazon can hold it for a while)
-  try { run.onItem?.(run, item); } catch (e) { console.log('Queue item hook failed:', e.message); }
+  const want = item.title || item.query, at = { device: dev.serialNumber, src: 'queue', ref: logParent };
+  diag.record('queue', { what: 'requested', idx: index, want, station: !!list.station }, at);
+  try { run.onItem?.(run, item); } catch (e) { console.log('Queue item hook failed:', e.message); diag.record('error', { where: 'queue item hook', message: e.message }, at); }
   clearInterval(plTimer); clearTimeout(fadeTimer);
-  plTimer = activity.detached(() => setInterval(() => playlistCheck().catch((e) => console.log('Playlist check failed:', e.message)), 5000)); // its reads are counted, not this item's
+  plTimer = activity.detached(() => setInterval(() => playlistCheck().catch((e) => {
+    console.log('Playlist check failed:', e.message);
+    diag.record('error', { where: 'playlist check', message: e.message }, { device: plRun?.serial || null, src: 'queue' });
+  }), 5000)); // its reads are counted, not this item's
   plTimer.unref?.();
   if (list.surprise) surpriseSeen(list.surprise, item);
   // Top up a few items before the end, in the background, so the next one starts without a wait
@@ -745,7 +814,7 @@ async function playlistPlayItem(dev, list, index, fadeIn, item, logParent) {
     list.more().then((add) => list.items.push(...add)).catch((e) => console.log('Adding to the queue failed:', e.message || e));
   }
   const start = () => (item.type === 'podcast' ? playPodcastShow(dev, item.query) : playMusic(dev, item.query))
-    .then((via) => { item.sentAt = Date.now(); return via; });
+    .then((via) => { item.sentAt = Date.now(); diag.record('queue', { what: 'sent', idx: index, want, station: !!list.station }, at); return via; });
   if (!fadeIn) return start();
   run.fading = true; // keep the checks out until it's back up
   try {
@@ -755,6 +824,13 @@ async function playlistPlayItem(dev, list, index, fadeIn, item, logParent) {
 }
 async function playlistStep(dir, fadeIn) {
   const run = plRun; if (!run) return;
+  // Why it moves on (run.why: the check's reason, a mood's, the crossfade's; else Next / Previous in the app), and how
+  // far into the song it was, for the diagnostics record's "cut short" check
+  const last = run.pos, it = runItems(run)[run.index] || {};
+  diag.record('queue', { what: 'moved', idx: run.index, want: it.title || it.query, title: run.title,
+    reason: run.why || (dir > 0 ? 'user-next' : 'user-previous'), started: !!run.title, station: !!run.station,
+    pos: last ? Math.min(last.length, Math.round(last.progress + (Date.now() - last.at) / 1000)) : null, len: last?.length ?? null }, { device: run.serial, src: 'queue', ref: run.logParent });
+  run.why = null;
   const dev = alexa.serialNumbers[run.serial];
   const list = run.list ? store.playlists.find((x) => x.id === run.list) // null id: songs queued from search results, a Surprise mix, a Mood
     : { id: null, items: run.items, more: run.more, surprise: run.surprise, station: run.station, mood: run.mood, onItem: run.onItem, onTrack: run.onTrack, onEnd: run.onEnd };
@@ -794,6 +870,7 @@ async function playlistCheck() {
     const title = (podcast && i.infoText?.title ? [i.infoText.title, i.infoText.subText1].filter(Boolean).join(' · ') : i.infoText?.title) || null;
     // What the Echo's report means for this song (queue-logic.js): wait, it started, it's playing, or move on / stop
     const d = judgeCheck(run, i, { since, now: Date.now(), title });
+    if (d.act === 'adopt') diag.record('queue', { what: 'adopted', idx: run.index, want: item?.title || item?.query, title }, { device: run.serial, src: 'queue', ref: run.logParent });
     if (d.act === 'adopt' && podcast) {
       // Alexa didn't find the show and played something else ("empire" became a song, "the a16z show" another
       // podcast): on to the next one, unless that keeps happening
@@ -829,7 +906,7 @@ async function stationCheck(run, i) {
     run.title = title; run.tracks++;
     try { run.onTrack?.(run); } catch (e) { console.log('Queue track hook failed:', e.message); }
     if (first) return;
-    if (run.tracks > (item.tracks || 4)) await playlistStep(1); // this phrase has had its turn: the next one
+    if (run.tracks > (item.tracks || 4)) { run.why = 'mood-phrase-done'; await playlistStep(1); } // this phrase has had its turn: the next one
   } else if (i.state === 'PAUSED') run.idle = 0;
   else {
     if (!run.title) return;
@@ -838,6 +915,7 @@ async function stationCheck(run, i) {
       || (last && last.progress + (Date.now() - last.at) / 1000 >= last.length - 10);
     if (++run.idle < (ended ? 1 : 3)) return;
     if (!ended) { console.log(`Mood stopped: "${run.title}" was stopped on the Echo`); return stopPlaylist(null, 'stopped'); }
+    run.why = 'mood-mix-ended';
     await playlistStep(1); // the mix ran out: the next phrase
   }
 }
@@ -884,6 +962,7 @@ async function crossfadeOut(run) {
     const i = await playerInfo(run.serial, true);
     if (i.state === 'PAUSED' || (i.infoText?.title && i.infoText.title !== run.title)) return; // paused or skipped meanwhile
     handedOff = true;
+    run.why = 'crossfade';
     run.fading = false;
     await playlistStep(1, from);
   } finally {
@@ -1055,7 +1134,9 @@ app.post('/api/music/play', wrap(async (req, res) => {
     const via = await playlistPlay(dev, { id: null, items: [{ query }, ...queue] }, 0).then(() => 'music-api');
     return res.json({ device: dev.accountName, playing: query, via, queued: queue.length });
   }
-  res.json({ device: dev.accountName, playing: query, via: await playMusic(dev, query, provider) });
+  const via = await playMusic(dev, query, provider);
+  diag.record('music', { what: 'sent', cmd: 'play', query, via }, { device: dev.serialNumber, src: 'route', ref: activity.current()?.id || null });
+  res.json({ device: dev.accountName, playing: query, via });
 }));
 
 // "play the latest episode of X on apple podcasts" (Alexa can't be handed a podcast through the music API)
@@ -1397,6 +1478,7 @@ app.post('/api/music/:cmd(pause|next|previous)', wrap(async (req, res) => {
   }
   await p((cb) => alexa.sendCommand(dev.serialNumber, req.params.cmd, null, cb));
   delete nowCache[dev.serialNumber];
+  if (req.params.cmd !== 'pause') diag.record('music', { what: 'sent', cmd: req.params.cmd }, { device: dev.serialNumber, src: 'route', ref: activity.current()?.id || null });
   res.json({ device: dev.accountName, command: req.params.cmd });
 }));
 
@@ -1504,6 +1586,7 @@ async function playerInfo(serial, fresh) {
   if (!fresh && c && Date.now() - c.at < 3000) return c.info;
   const info = (await p((cb) => alexa.getPlayerInfo(serial, cb)))?.playerInfo || {};
   nowCache[serial] = { at: Date.now(), info };
+  diagPlayer(serial, info, 'read');
   return info;
 }
 // Shuffle / repeat button states: SELECTED = on, ENABLED = off but available, anything else = not available
@@ -1597,7 +1680,7 @@ function syncLan() {
 features = require('./alexa-features')({
   alexa, p, sequence, resolveDevice, groupMembers, groupMember, commandDevice, textCommand, speakers, musicDevice,
   musicItem, art, store, saveStore, events, CFG, httpErr, wrap, volumeCache, nowCache, syncLan, isLocal, lanKey, stopPlaylist,
-  musicCountry: MUSIC_COUNTRY, activity,
+  musicCountry: MUSIC_COUNTRY, activity, diag, diagPlayer,
 });
 app.use('/api', features.router);
 // Moods: how you feel or what you're doing → matching Apple Music, endlessly (mood-player.js)
