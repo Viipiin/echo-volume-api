@@ -32,5 +32,7 @@ README → Diagnostics lists what each code means.
 - `EBUSY` on `dist-installer\win-unpacked.tmp`: VS Code often holds a file there, and `npm run unlock` would close VS
   Code. Don't run it from inside VS Code; build the Setup into a fresh folder instead:
   `npx electron-builder --win portable --config installer/electron-builder.json -c.directories.output=dist-installer-<version>`.
+  In PowerShell, quote the override (`"-c.directories.output=dist-installer-<version>"`): unquoted, PowerShell splits it
+  at the first dot into `-c` and `.directories.output=…`, and electron-builder fails with ENOENT opening that as a config file.
 - Running the built app from a terminal inside VS Code: unset `ELECTRON_RUN_AS_NODE` first (VS Code sets it), or the
   app runs as plain Node and exits at once with code 0.
