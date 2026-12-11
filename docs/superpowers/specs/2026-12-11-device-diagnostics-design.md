@@ -1,6 +1,6 @@
 # Device diagnostics: a flight recorder for the Echos, with built-in problem checks
 
-Date: 2026-12-11 · Status: approved approach (B), design awaiting approval
+Date: 2026-12-11 · Status: approved by Vipin on 2026-12-11
 
 ## Intent and the why
 
