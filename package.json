@@ -48,6 +48,7 @@
       "mood-player.js",
       "queue-logic.js",
       "diagnostics.js",
+      "diagnostics-checks.js",
       "desktop/**",
       "public/**",
       "installer/uninstall-main.js",
