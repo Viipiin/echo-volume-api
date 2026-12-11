@@ -49,6 +49,7 @@
       "queue-logic.js",
       "diagnostics.js",
       "diagnostics-checks.js",
+      "diagnostics-report.js",
       "desktop/**",
       "public/**",
       "installer/uninstall-main.js",
