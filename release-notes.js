@@ -6,6 +6,13 @@
 // where (optional): the screen it's on, so people can find it
 const RELEASES = [
   {
+    version: '5.5.0', date: '2026-12-11',
+    headline: 'A diagnostics record, so problems can be found and fixed',
+    items: [
+      { type: 'new', where: 'Behind the scenes', text: 'Echo Volume now keeps a 14-day record of what your Echos actually do: songs starting, skipping and ending, how long Amazon held each command, and alarms rung and stopped. It flags known problems as they happen, such as a song cut short, a slow start or a Stop that didn\'t stop, so they can be found and fixed. Nothing extra is sent to Amazon.' },
+    ],
+  },
+  {
     version: '5.4.1', date: '2026-12-11',
     headline: 'Queues play every song to the end, and Stop silences a ringing timer',
     items: [
