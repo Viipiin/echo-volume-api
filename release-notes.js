@@ -6,6 +6,14 @@
 // where (optional): the screen it's on, so people can find it
 const RELEASES = [
   {
+    version: '5.4.1', date: '2026-12-11',
+    headline: 'Queues play every song to the end, and Stop silences a ringing timer',
+    items: [
+      { type: 'fixed', where: 'Playlists, Up next', text: 'After a song ended, the next one was sometimes skipped before it started (the Echo was still showing the song before), and the queue then ran one song out of step, cutting songs short. The same happened when Amazon held a play command for a while. Each song is now judged only once its own play command has gone out and it has started.' },
+      { type: 'fixed', where: 'Countdown card', text: 'Stop on the countdown card didn\'t silence a ringing timer, alarm or reminder: Amazon said OK and the Echo rang on. Stop now does what "Alexa, stop" does.' },
+    ],
+  },
+  {
     version: '5.4.0', date: '2026-11-04',
     headline: 'A countdown card for the last seconds of a timer, alarm or reminder',
     items: [

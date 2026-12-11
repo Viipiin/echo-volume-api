@@ -276,11 +276,13 @@ module.exports = function features(ctx) {
     refreshAlertsSoon(3000);
     res.json({ deleted: true });
   }));
-  // Stop an alarm, timer or reminder ringing on one Echo (the countdown card's Stop): like saying "Alexa, stop" to it
+  // Stop an alarm, timer or reminder ringing on one Echo (the countdown card's Stop): "Alexa, stop", said to it as
+  // text. Not the deviceStop sequence node (Alexa.DeviceControls.Stop): that stops media only, and Amazon answers OK
+  // while the alert rings on.
   router.post('/alerts/stop', wrap(async (req, res) => {
     const d = alexa.serialNumbers[req.body?.device];
     if (!d || d.deviceFamily === 'VOX') throw httpErr(400, 'Stop it in the Alexa app: that one rings on your phone');
-    await sequence(d.serialNumber, asSequence(alexa.createSequenceNode('deviceStop', null, d.serialNumber)));
+    await textCommand(d, 'stop');
     refreshAlertsSoon(2500);
     res.json({ stopped: true, device: d.accountName });
   }));

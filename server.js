@@ -724,12 +724,15 @@ async function playlistPlay(dev, list, index, fadeIn) {
 async function playlistPlayItem(dev, list, index, fadeIn, item, logParent) {
   const hooks = { station: !!list.station, mood: list.mood, onItem: list.onItem, onTrack: list.onTrack, onEnd: list.onEnd };
   const prev = plRun;
-  const run = plRun = { serial: dev.serialNumber, list: list.id, items: list.items, more: list.more, surprise: list.surprise, ...hooks, index, title: null, at: Date.now(), idle: 0, tracks: 0, logParent };
+  // prevTitle: the song before this one. Until this one plays, the Echo can go on reporting that song (stopped at its
+  // end, or still playing while Amazon holds the play command), which mustn't pass for this one ending or moving on
+  const run = plRun = { serial: dev.serialNumber, list: list.id, items: list.items, more: list.more, surprise: list.surprise, ...hooks, index, title: null, at: Date.now(), idle: 0, tracks: 0, logParent, prevTitle: prev?.title || null };
   if (prev && prev !== run && prev.onEnd && prev.onEnd !== run.onEnd) { try { prev.onEnd(prev, 'replaced'); } catch {} } // another list took over
   // What the Echo plays before this item is asked for (from the checks, 5 s apart): Alexa answering "I couldn't
   // find…" leaves that playing, which must not pass for this item having started (mood-player.js, verify)
   const was = nowCache[dev.serialNumber];
   item.before = was && Date.now() - was.at < 30000 && was.info?.state === 'PLAYING' ? was.info.infoText?.title || null : null;
+  run.prevTitle = run.prevTitle || item.before;
   item.sentAt = null; // set once the play command has gone (Amazon can hold it for a while)
   try { run.onItem?.(run, item); } catch (e) { console.log('Queue item hook failed:', e.message); }
   clearInterval(plTimer); clearTimeout(fadeTimer);
@@ -774,8 +777,12 @@ async function playlistCheck() {
   }
   // Give Alexa time to start the song (longer for a podcast: it's asked by voice, and the song before can still
   // be reported meanwhile, which would be taken for the podcast and then for it moving on)
-  const podcast = run && runItems(run)[run.index]?.type === 'podcast';
-  if (!run || plBusy || run.fading || Date.now() - run.at < (podcast ? 20000 : 10000)) return;
+  // The wait counts from when the play command went out, not from when it was asked for: Amazon can hold it for a
+  // minute when it throttles (a command that never goes out still gets judged, 90 s on)
+  const item = run && runItems(run)[run.index];
+  const podcast = item?.type === 'podcast';
+  const since = item?.sentAt ? Date.now() - item.sentAt : run ? Date.now() - run.at - 90000 : 0;
+  if (!run || plBusy || run.fading || since < (podcast ? 20000 : 10000)) return;
   plBusy = true;
   try {
     const i = await playerInfo(run.serial, true);
@@ -784,6 +791,14 @@ async function playlistCheck() {
     // A podcast reports the show as its title and the episode below it: Alexa going on to another episode of
     // the show counts as moving on too (a Surprise mix then plays the next show)
     const title = (podcast && i.infoText?.title ? [i.infoText.title, i.infoText.subText1].filter(Boolean).join(' · ') : i.infoText?.title) || null;
+    // Not started yet: the Echo still reports the song before (a song queued twice in a row is told apart by its
+    // position: it's near its start). Counted like a stop, so a song Alexa never starts is still moved on from.
+    const stale = !run.title && title && title === run.prevTitle && !(i.progress?.mediaProgress <= since / 1000 + 5);
+    if (stale) {
+      if (++run.idle < 3) return;
+      console.log(`Queue: "${item?.title || item?.query}" didn't start (the Echo still shows "${title}"), on to the next`);
+      return await playlistStep(1);
+    }
     if (i.state === 'PLAYING' && title) {
       run.idle = 0;
       if (!run.title && podcast) {
@@ -805,9 +820,10 @@ async function playlistCheck() {
     else {
       // Stopped: at once when the song played to its end, otherwise after a few checks (a brief hiccup).
       // A song that started and was stopped well before its end ("Alexa, stop") ends the list instead.
+      // Only once this song has played: before that, the position reported is the song before's
       const pr = i.progress || {}, last = run.pos;
-      const ended = (pr.mediaLength > 0 && pr.mediaProgress >= pr.mediaLength - 3)
-        || (last && last.progress + (Date.now() - last.at) / 1000 >= last.length - 10);
+      const ended = !!run.title && ((pr.mediaLength > 0 && pr.mediaProgress >= pr.mediaLength - 3)
+        || (last && last.progress + (Date.now() - last.at) / 1000 >= last.length - 10));
       if (++run.idle < (ended ? 1 : 3)) return;
       if (run.title && !ended) { console.log(`Queue stopped: "${run.title}" was stopped on the Echo`); return stopPlaylist(null, 'stopped'); }
       await playlistStep(1); // played to its end, or never started (Alexa didn't find it): the next one
