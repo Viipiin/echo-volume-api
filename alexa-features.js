@@ -6,7 +6,7 @@ const os = require('os');
 const crypto = require('crypto');
 const express = require('express');
 const QRCode = require('qrcode');
-const { ALERT_READBACK_MS } = require('./diagnostics-checks');
+const { ALERT_READBACK_MS, alertRinging } = require('./diagnostics-checks');
 
 module.exports = function features(ctx) {
   const {
@@ -285,9 +285,11 @@ module.exports = function features(ctx) {
       try {
         await refreshAlerts();
         const now = Date.now(), list = alertList();
-        const mine = (a) => a.device === serial && a.status === 'ON' && (!alertId || a.id === alertId);
-        diag.record('alert', { what: 'readback', after, alertId, listed: !!alertId && list.some((a) => a.id === alertId),
-          ringing: list.some((a) => mine(a) && a.at && a.at <= now) }, { device: serial, src: 'alerts' });
+        // That alert (or, not knowing which, any on that Echo): ringing, not ringing, or can't tell (null)
+        const states = list.filter((a) => a.device === serial && (alertId ? a.id === alertId : a.status === 'ON')).map((a) => alertRinging(a, now));
+        const ringing = states.includes(true) ? true : states.includes(null) ? null : false;
+        diag.record('alert', { what: 'readback', after, alertId, listed: !!alertId && list.some((a) => a.id === alertId), ringing },
+          { device: serial, src: 'alerts' });
       } catch (e) { diag.record('error', { where: 'alert readback', message: e.message }, { device: serial, src: 'alerts' }); }
     }, delay).unref?.();
   }
@@ -314,7 +316,9 @@ module.exports = function features(ctx) {
   router.post('/alerts/stop', wrap(async (req, res) => {
     const d = alexa.serialNumbers[req.body?.device];
     if (!d || d.deviceFamily === 'VOX') throw httpErr(400, 'Stop it in the Alexa app: that one rings on your phone');
-    const ringing = alertList().find((a) => a.device === d.serialNumber && a.status === 'ON' && a.at && a.at <= Date.now() + 2000);
+    // Which one rings: the card says (a repeating alarm's time has already moved on to its next ring by now)
+    const ringing = alertList().find((a) => a.id === req.body?.id)
+      || alertList().find((a) => a.device === d.serialNumber && a.status === 'ON' && a.at && a.at <= Date.now() + 2000);
     diag.record('alert', { what: 'stop', alertId: ringing?.id || null, type: ringing?.type || null, at: ringing?.at || null }, { device: d.serialNumber, src: 'alerts', ref: activity.current()?.id || null });
     await textCommand(d, 'stop');
     refreshAlertsSoon(2500);

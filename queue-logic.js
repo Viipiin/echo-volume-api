@@ -3,15 +3,16 @@
 // it once it started, null before), prevTitle (the song before), idle (checks in a row with nothing playing), pos
 // (last known position). It is updated here the way the check always updated it.
 //
-//   judgeCheck(state, info, { since, now, title }) → { act, reason? }
+//   judgeCheck(state, info, { since, now, title, podcastMiss }) → { act, reason? }
 //     act: wait | adopt (this song started) | playing | paused | next | stop
-//     reason (next): stale | never-started | ended | outside; (stop): stopped-on-echo
+//     reason (next): stale | never-started | ended | outside | podcast-miss; (stop): stopped-on-echo
+//   podcastMiss(info): for a podcast, true when what started isn't the show (asked once, when it starts)
 //   info: Alexa's player info; since: ms since the play command went out; title: the title to go by (a podcast's
 //   is its show and episode joined; info.infoText.title otherwise)
 
 const words = (s) => (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && w !== 'the');
 
-function judgeCheck(state, info, { since = 0, now = Date.now(), title = info?.infoText?.title || null } = {}) {
+function judgeCheck(state, info, { since = 0, now = Date.now(), title = info?.infoText?.title || null, podcastMiss = null } = {}) {
   const i = info || {};
   // Not started yet: the Echo still reports the song before (a song queued twice in a row is told apart by its
   // position: it's near its start). Counted like a stop, so a song Alexa never starts is still moved on from.
@@ -20,6 +21,9 @@ function judgeCheck(state, info, { since = 0, now = Date.now(), title = info?.in
   if (i.state === 'PLAYING' && title) {
     state.idle = 0;
     const first = !state.title;
+    // A podcast Alexa resolved to something else: on to the next, leaving the run as it was (its title stays the
+    // song before's for the next item's stale check)
+    if (first && podcastMiss?.(i)) return { act: 'next', reason: 'podcast-miss' };
     if (first) state.title = title;
     if (title !== state.title) return { act: 'next', reason: 'outside' }; // it moved on to something else
     if (i.progress?.mediaLength > 0) state.pos = { at: now, progress: i.progress.mediaProgress || 0, length: i.progress.mediaLength };

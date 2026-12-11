@@ -38,9 +38,7 @@ function readEvents(dir, { since = Date.now() - 86400000, until = Date.now(), de
   }
   out.sort((a, b) => a.t - b.t);
   if (!device) return out;
-  const names = deviceNames(out), want = String(device).toLowerCase();
-  const serials = new Set(Object.entries(names).filter(([s, nm]) => s.toLowerCase() === want || String(nm).toLowerCase() === want).map(([s]) => s));
-  if (!serials.size) serials.add(device);
+  const serials = resolveDevice(dir, device) || new Set([device]);
   return out.filter((e) => !e.device || serials.has(e.device));
 }
 
@@ -50,8 +48,28 @@ function deviceNames(events) {
   for (const e of events) if (e.kind === 'system' && e.data?.devices) Object.assign(names, e.data.devices);
   return names;
 }
+// The same from every file kept: Echo names are recorded at sign-in, which for an app left running for days is
+// often before the period asked about
+function deviceNamesIn(dir) {
+  const sys = [];
+  try {
+    for (const f of fs.readdirSync(dir).filter((x) => /^\d{4}-\d{2}-\d{2}\.ndjson$/.test(x)).sort()) {
+      for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) {
+        if (!line.includes('"kind":"system"')) continue;
+        try { sys.push(JSON.parse(line)); } catch {}
+      }
+    }
+  } catch {}
+  return deviceNames(sys);
+}
+// An Echo's serials from its name or serial (any case); null when nothing recorded matches
+function resolveDevice(dir, device) {
+  const want = String(device).toLowerCase();
+  const serials = Object.entries(deviceNamesIn(dir)).filter(([s, nm]) => s.toLowerCase() === want || String(nm).toLowerCase() === want).map(([s]) => s);
+  return serials.length ? new Set(serials) : null;
+}
 
-function summarize(events) {
+function summarize(events, names = null) {
   const counts = {};
   for (const e of events) counts[e.kind] = (counts[e.kind] || 0) + 1;
   const byCode = new Map();
@@ -74,7 +92,7 @@ function summarize(events) {
   return {
     from: events[0]?.t ?? null,
     to: events.at(-1)?.t ?? null,
-    devices: deviceNames(events),
+    devices: { ...(names || {}), ...deviceNames(events) },
     counts,
     findings,
     gate: {
@@ -112,4 +130,4 @@ function formatText(s) {
   return out.join('\n') + '\n';
 }
 
-module.exports = { readEvents, summarize, formatText, parseSince, deviceNames };
+module.exports = { readEvents, summarize, formatText, parseSince, deviceNames, deviceNamesIn, resolveDevice };

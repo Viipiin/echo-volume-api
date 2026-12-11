@@ -49,7 +49,7 @@
       if (act === 'dismiss') { dismiss(k); return remove(k); }
       c.busy = true; b.disabled = true;
       try {
-        if (act === 'stop') await api('/alerts/stop', { device: a.device });
+        if (act === 'stop') await api('/alerts/stop', { device: a.device, id: a.id });
         else if (a.type === 'alarm') await api('/alerts/toggle', { id: a.id, on: false }); // a one-time alarm: off, still in the list
         else await api('/alerts/delete', { id: a.id });
         dismiss(k); remove(k);

@@ -54,3 +54,20 @@ test('a song that played to its end moves on at once', () => {
   const state = { title: 'A', prevTitle: null, idle: 0, pos: { at: NOW, progress: 195, length: 200 } };
   assert.deepEqual(judgeCheck(state, { state: 'IDLE', infoText: { title: 'A' }, progress: { mediaProgress: 199, mediaLength: 200 } }, { since: 200000, now: NOW + 5000 }), { act: 'next', reason: 'ended' });
 });
+
+test('a podcast miss leaves the run as it was and moves on (M1, I2b)', () => {
+  const state = { title: null, prevTitle: 'Song before', idle: 2, pos: null };
+  const r = judgeCheck(state, { state: 'PLAYING', infoText: { title: 'Empire' }, progress: { mediaProgress: 4, mediaLength: 200 } },
+    { since: 25000, now: NOW, title: 'Empire · Some Band', podcastMiss: () => true });
+  assert.deepEqual(r, { act: 'next', reason: 'podcast-miss' });
+  assert.equal(state.title, null);
+  assert.equal(state.pos, null);
+});
+
+test('a podcast that did start is adopted (M1)', () => {
+  const state = { title: null, prevTitle: null, idle: 0, pos: null };
+  const r = judgeCheck(state, { state: 'PLAYING', infoText: { title: 'The a16z Show' }, progress: { mediaProgress: 4, mediaLength: 3000 } },
+    { since: 25000, now: NOW, title: 'The a16z Show · Ep 1', podcastMiss: () => false });
+  assert.equal(r.act, 'adopt');
+  assert.equal(state.title, 'The a16z Show · Ep 1');
+});

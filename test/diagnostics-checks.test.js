@@ -141,3 +141,54 @@ test('REPEATED_ERROR: the same error 3 times in 10 minutes, raised once', () => 
   ev(130000, 'error', { where: 'playlistCheck', message: 'Timeout' });
   assert.deepEqual(codes(), ['REPEATED_ERROR']);
 });
+
+test('a title with no Latin words that matches is not out of step (I2)', () => {
+  const { codes, ev } = setup();
+  ev(0, 'queue', { what: 'adopted', want: 'तुम ही हो', title: 'तुम ही हो' });
+  ev(1, 'queue', { what: 'adopted', want: 'Yo', title: 'Yo' });
+  ev(2, 'queue', { what: 'adopted', want: 'तुम ही हो by Arijit Singh', title: 'तुम ही हो' });
+  assert.deepEqual(codes(), []);
+});
+
+test('a title with no Latin words that differs is out of step (I2)', () => {
+  const { codes, ev } = setup();
+  ev(0, 'queue', { what: 'adopted', want: 'तुम ही हो', title: 'Chal Tere Ishq Mein' });
+  assert.deepEqual(codes(), ['QUEUE_OUT_OF_STEP']);
+});
+
+test('automation and different targets are not retries (I3)', () => {
+  const { codes, ev } = setup();
+  ev(0, 'command', { title: 'Smart home: turnOff', source: 'scene', target: '{"id":"light-1"}' }, null);
+  ev(1000, 'command', { title: 'Smart home: turnOff', source: 'scene', target: '{"id":"light-1"}' }, null);
+  ev(20000, 'command', { title: 'Smart home: turnOff', source: 'pc', target: '{"id":"light-1"}' }, null);
+  ev(21000, 'command', { title: 'Smart home: turnOff', source: 'pc', target: '{"id":"light-2"}' }, null);
+  ev(40000, 'command', { title: 'Mood: next phrase', source: 'pc' });
+  ev(42000, 'command', { title: 'Mood: next phrase', source: 'pc' });
+  ev(60000, 'command', { title: 'Queue: “A”', source: 'queue' });
+  ev(61000, 'command', { title: 'Queue: “A”', source: 'queue' });
+  assert.deepEqual(codes(), []);
+});
+
+test('the same user action on the same target is still a retry (I3)', () => {
+  const { codes, ev } = setup();
+  ev(0, 'command', { title: 'Smart home: turnOff', source: 'pc', target: '{"id":"light-1"}' }, null);
+  ev(5000, 'command', { title: 'Smart home: turnOff', source: 'phone', target: '{"id":"light-1"}' }, null);
+  assert.deepEqual(codes(), ['USER_RETRY']);
+});
+
+test('alertRinging: a repeating alarm is unknown, not stopped (I5)', () => {
+  const { alertRinging } = require('../diagnostics-checks');
+  const now = Date.parse('2026-12-11T07:30:20');
+  assert.equal(alertRinging({ type: 'alarm', status: 'ON', repeating: true, at: now + 86400000 }, now), null);
+  assert.equal(alertRinging({ type: 'alarm', status: 'ON', repeating: false, at: now - 20000 }, now), true);
+  assert.equal(alertRinging({ type: 'timer', status: 'ON', at: now - 1000 }, now), true);
+  assert.equal(alertRinging({ type: 'timer', status: 'OFF', at: null }, now), false);
+  assert.equal(alertRinging({ type: 'timer', status: 'ON', at: now + 30000 }, now), false);
+  assert.equal(alertRinging(null, now), false);
+});
+
+test('an unknown ringing state raises nothing (I5)', () => {
+  const { codes, ev } = setup();
+  ev(0, 'alert', { what: 'readback', after: 'stop', alertId: 'a1', ringing: null });
+  assert.deepEqual(codes(), []);
+});

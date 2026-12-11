@@ -90,3 +90,27 @@ test('parseSince', () => {
   assert.equal(parseSince('2026-12-10T08:00:00', now), at('2026-12-10T08:00:00'));
   assert.equal(parseSince(undefined, now), now - 24 * 3600000);
 });
+
+test('resolves a device name from a system event outside the window (I1)', () => {
+  const dir = dirWith({
+    '2026-12-09.ndjson': nd(ev('2026-12-09T08:00:00', 'system', { what: 'ready', devices: { S1: 'Sonu', S2: 'Show 8 Hallway' } }, null)),
+    '2026-12-11.ndjson': nd(
+      ev('2026-12-11T10:00:00', 'player', {}, 'S1'),
+      ev('2026-12-11T10:00:01', 'player', {}, 'S2'),
+      ev('2026-12-11T10:00:02', 'finding', { code: 'SONG_CUT_SHORT', severity: 'problem', text: 'x' }, 'S1'),
+    ),
+  });
+  const r = readEvents(dir, { since: at('2026-12-11T09:00:00'), until: at('2026-12-11T23:00:00'), device: 'Sonu' });
+  assert.deepEqual(r.map((e) => e.device), ['S1', 'S1']);
+  const { deviceNamesIn } = require('../diagnostics-report');
+  assert.equal(summarize(r, deviceNamesIn(dir)).findings.length, 1);
+  assert.equal(summarize(r, deviceNamesIn(dir)).devices.S1, 'Sonu');
+});
+
+test('resolveDevice says when a name is unknown (I1)', () => {
+  const { resolveDevice } = require('../diagnostics-report');
+  const dir = dirWith({ '2026-12-09.ndjson': nd(ev('2026-12-09T08:00:00', 'system', { what: 'ready', devices: { S1: 'Sonu' } }, null)) });
+  assert.deepEqual([...resolveDevice(dir, 'sonu')], ['S1']);
+  assert.deepEqual([...resolveDevice(dir, 'S1')], ['S1']);
+  assert.equal(resolveDevice(dir, 'Kitchen'), null);
+});

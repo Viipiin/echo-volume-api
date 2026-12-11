@@ -50,6 +50,7 @@ checks = createChecks({ emit: (code, severity, text, evidence, device) => diag.r
 setInterval(() => checks.tick(Date.now()), 5000).unref();
 process.on('exit', () => diag.flushSync());
 diag.record('system', { what: 'start', version: require('./package.json').version });
+const liveDevices = () => Object.fromEntries(Object.entries(alexa.serialNumbers || {}).map(([s, d]) => [s, d.accountName]));
 const serialOf = (name) => (name && Object.values(alexa.serialNumbers || {}).find((d) => d.accountName === name)?.serialNumber) || null;
 // What the Echo reports, kept only when something changed (state, song, or the position jumping): the same song
 // read every 5 s would otherwise fill the record
@@ -72,6 +73,7 @@ function diagEntry(e) {
   if (e.status !== 'running' && !diagSeen.has(e.id)) {
     diagSeen.add(e.id);
     diag.record('command', { id: e.id, title: e.title, status: e.status, source: e.source, ms: e.ms ?? null,
+      target: e.detail ? JSON.stringify(e.detail).slice(0, 120) : null, // what it was for: which light, alarm, song
       waitedMax: Math.max(0, ...(e.calls || []).map((c) => c.waited || 0)), error: e.error || null }, { device, src: e.source, ref: e.id });
   }
   if (e.alexa && !diagSeen.has(`${e.id}|reply`)) {
@@ -167,8 +169,9 @@ const startAlexa = () => alexa.init({
   ready = true;
   events.emit('ready');
   activity.event({ source: 'amazon', kind: 'amazon', title: `Signed in to Alexa: ${Object.keys(alexa.serialNumbers).length} devices` });
-  diag.record('system', { what: 'ready', version: require('./package.json').version,
-    devices: Object.fromEntries(Object.entries(alexa.serialNumbers).map(([s, d]) => [s, d.accountName])) }, { src: 'system' });
+  diag.record('system', { what: 'ready', version: require('./package.json').version, devices: liveDevices() }, { src: 'system' });
+  // Again once a day: the names have to be in the record for the days the report looks at (it keeps 14)
+  setInterval(() => diag.record('system', { what: 'devices', devices: liveDevices() }, { src: 'system' }), 86400000).unref();
   console.log('✔ Connected to Alexa. Devices:');
   for (const s of Object.keys(alexa.serialNumbers)) {
     const d = alexa.serialNumbers[s];
@@ -389,7 +392,11 @@ const diagTime = (v, fallback) => {
 };
 app.get('/api/diagnostics/report', wrap(async (req, res) => {
   await diag.flush();
-  res.json(diagReport.summarize(diagReport.readEvents(diag.dir, { since: diagTime(req.query.since, Date.now() - 86400000), device: req.query.device || null })));
+  const live = liveDevices(), q = req.query.device ? String(req.query.device) : null;
+  // A name the record may not have yet: the serial from the live device list
+  const device = q && (Object.keys(live).find((s) => s === q || String(live[s]).toLowerCase() === q.toLowerCase()) || q);
+  res.json(diagReport.summarize(diagReport.readEvents(diag.dir, { since: diagTime(req.query.since, Date.now() - 86400000), device }),
+    { ...diagReport.deviceNamesIn(diag.dir), ...live }));
 }));
 app.get('/api/diagnostics/timeline', wrap(async (req, res) => {
   await diag.flush();
@@ -869,17 +876,18 @@ async function playlistCheck() {
     // the show counts as moving on too (a Surprise mix then plays the next show)
     const title = (podcast && i.infoText?.title ? [i.infoText.title, i.infoText.subText1].filter(Boolean).join(' · ') : i.infoText?.title) || null;
     // What the Echo's report means for this song (queue-logic.js): wait, it started, it's playing, or move on / stop
-    const d = judgeCheck(run, i, { since, now: Date.now(), title });
-    if (d.act === 'adopt') diag.record('queue', { what: 'adopted', idx: run.index, want: item?.title || item?.query, title }, { device: run.serial, src: 'queue', ref: run.logParent });
-    if (d.act === 'adopt' && podcast) {
-      // Alexa didn't find the show and played something else ("empire" became a song, "the a16z show" another
-      // podcast): on to the next one, unless that keeps happening
-      const want = item || {}, got = words(i.infoText?.title);
+    // Alexa didn't find the show and played something else ("empire" became a song, "the a16z show" another
+    // podcast): on to the next one, unless that keeps happening
+    const podcastMiss = podcast && ((info) => {
+      const want = item || {}, got = words(info.infoText?.title);
       const same = words(`${want.title} ${want.query}`).some((w) => got.includes(w));
-      if (!/podcast/i.test(i.provider?.providerName || '') || !same) {
-        if (++podMisses <= 3) { console.log(`"${want.query}" didn't start as a podcast, skipping it`); run.why = 'podcast-miss'; return await playlistStep(1); }
-      } else podMisses = 0;
-    }
+      if (/podcast/i.test(info.provider?.providerName || '') && same) { podMisses = 0; return false; }
+      if (++podMisses > 3) return false;
+      console.log(`"${want.query}" didn't start as a podcast, skipping it`);
+      return true;
+    });
+    const d = judgeCheck(run, i, { since, now: Date.now(), title, podcastMiss });
+    if (d.act === 'adopt') diag.record('queue', { what: 'adopted', idx: run.index, want: item?.title || item?.query, title }, { device: run.serial, src: 'queue', ref: run.logParent });
     if (d.act === 'adopt' || d.act === 'playing') scheduleCrossfade(run, i.progress);
     else if (d.act === 'paused') clearTimeout(fadeTimer);
     else if (d.act === 'stop') { console.log(`Queue stopped: "${run.title}" was stopped on the Echo`); stopPlaylist(null, 'stopped'); }

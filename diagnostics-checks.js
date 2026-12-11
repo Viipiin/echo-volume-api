@@ -19,8 +19,26 @@ const STOP_THEN_DELETE_MS = 30000;
 const CODES = ['SONG_CUT_SHORT', 'SONG_NEVER_STARTED', 'QUEUE_OUT_OF_STEP', 'SLOW_START', 'UNVERIFIED_START', 'COMMAND_HELD',
   'ALERT_NOT_STOPPED', 'ALEXA_BAD_REPLY', 'USER_RETRY', 'PUSH_DOWN', 'REPEATED_ERROR'];
 const APP_MOVED = ['ended', 'never-started', 'stale']; // the queue's own decisions (not a skip on the Echo or in the app)
-const NOT_A_RETRY = /^(Next track|Previous track|Volume\b|TV volume)/; // pressed again on purpose: skip two songs, step the volume
+const NOT_A_RETRY = /^(Next track|Previous track|Volume\b|TV volume|Mood: next)/; // pressed again on purpose: skip two songs, step the volume
+const USER_SOURCES = ['pc', 'phone', 'desktop', 'api']; // a person pressed it (not a scene, schedule, mood or queue)
 const secs = (ms) => Math.round(ms / 1000);
+// The song asked for and the one playing share a word; titles with no usable (Latin, 3+ letter) words, like
+// Hindi in Devanagari or "Yo", are compared as whole strings instead
+const norm = (s) => String(s).toLowerCase().replace(/\s+/g, ' ').trim();
+function sameSong(want, title) {
+  const a = words(want), b = words(title);
+  if (a.length && b.length) return a.some((w) => b.includes(w));
+  const x = norm(want), y = norm(title);
+  return x.includes(y) || y.includes(x);
+}
+
+// Is this alert (from the alarms & timers list) ringing now? true / false, or null when the list can't tell: a
+// repeating alarm's time moves on to its next ring as soon as it rings, and it stays ON whether stopped or not
+function alertRinging(a, now = Date.now()) {
+  if (!a || a.status !== 'ON') return false;
+  if (a.type === 'alarm' && a.repeating) return null;
+  return !!a.at && a.at <= now;
+}
 
 function createChecks({ emit }) {
   const lastTitle = {}; // device → title last seen playing
@@ -64,11 +82,8 @@ function createChecks({ emit }) {
             emit('SONG_NEVER_STARTED', 'warning', `"${d.want || 'A song'}" never started (${d.reason})`, [ev.id], device);
           }
         }
-        if (d.what === 'adopted' && d.want && d.title) {
-          const got = words(d.title);
-          if (!words(d.want).some((w) => got.includes(w))) {
-            emit('QUEUE_OUT_OF_STEP', 'problem', `The queue expected "${d.want}" but the Echo is playing "${d.title}"`, [ev.id], device);
-          }
+        if (d.what === 'adopted' && d.want && d.title && !sameSong(d.want, d.title)) {
+          emit('QUEUE_OUT_OF_STEP', 'problem', `The queue expected "${d.want}" but the Echo is playing "${d.title}"`, [ev.id], device);
         }
         break;
       case 'gate':
@@ -76,7 +91,7 @@ function createChecks({ emit }) {
         else if (d.what === 'held' && d.waited > HELD_MS) emit('COMMAND_HELD', 'warning', `A command waited ${secs(d.waited)}s to go to Amazon${d.path ? ` (${d.path})` : ''}`, [ev.id], device);
         break;
       case 'alert':
-        if (d.what === 'readback' && d.after === 'stop' && d.ringing) {
+        if (d.what === 'readback' && d.after === 'stop' && d.ringing === true) {
           emit('ALERT_NOT_STOPPED', 'problem', `Still ringing ${secs(ALERT_READBACK_MS)}s after Stop`, [ev.id], device);
         }
         break;
@@ -90,8 +105,8 @@ function createChecks({ emit }) {
           emit('USER_RETRY', 'warning', 'Stop was followed by Delete: Stop probably didn\'t silence it', [lastStop.id, ev.id], device);
           lastStop = null;
         }
-        if (NOT_A_RETRY.test(title)) break;
-        const k = `${device}|${title}`, prev = lastCommand.get(k);
+        if (NOT_A_RETRY.test(title) || (d.source && !USER_SOURCES.includes(d.source))) break;
+        const k = `${device}|${title}|${d.target || ''}`, prev = lastCommand.get(k); // target: what it was for (a light, an alarm)
         if (prev && ev.t - prev.t <= RETRY_MS) emit('USER_RETRY', 'warning', `"${title}" pressed again after ${secs(ev.t - prev.t)}s`, [prev.id, ev.id], device);
         lastCommand.set(k, ev);
         break;
@@ -128,6 +143,6 @@ function createChecks({ emit }) {
 }
 
 module.exports = {
-  createChecks, CODES, CUT_SHORT_FRACTION, SLOW_START_MS, UNVERIFIED_MS, HELD_MS, ALERT_READBACK_MS, RETRY_MS, PUSH_DOWN_MS,
+  createChecks, alertRinging, CODES, CUT_SHORT_FRACTION, SLOW_START_MS, UNVERIFIED_MS, HELD_MS, ALERT_READBACK_MS, RETRY_MS, PUSH_DOWN_MS,
   REPEAT_ERRORS, REPEAT_WINDOW_MS,
 };
