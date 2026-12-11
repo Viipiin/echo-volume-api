@@ -21,9 +21,12 @@ function outcome({ reason, pos = null, len = null }) {
   return f >= END_AFTER ? 'ended' : f < SKIP_BEFORE ? 'skipped' : null;
 }
 
+// The query comes from the page: a key like "__proto__" would hand back Object.prototype and write onto every object
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 function recordPlay(taste, item, result, at = Date.now(), max = 400) {
-  if (!item?.query || !result) return;
-  const t = (taste[item.query] ||= { item: null, ends: 0, skips: 0, at: 0 });
+  if (typeof item?.query !== 'string' || !item.query || UNSAFE_KEYS.has(item.query) || !result) return;
+  if (!Object.hasOwn(taste, item.query)) taste[item.query] = { item: null, ends: 0, skips: 0, at: 0 };
+  const t = taste[item.query];
   t.item = { type: 'song', title: item.title, subtitle: item.subtitle, artwork: item.artwork || null, query: item.query, id: item.id ?? null };
   if (result === 'ended') t.ends++; else t.skips++;
   t.at = at;

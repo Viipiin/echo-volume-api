@@ -51,3 +51,11 @@ test('buildMix: liked songs take turns with new songs by those artists, nothing 
   assert.equal(out.length, 5);
   assert.ok(out[0].title.startsWith('L'));
 });
+
+test('recordPlay ignores keys that would reach Object.prototype', () => {
+  const taste = {};
+  for (const query of ['__proto__', 'constructor', 'prototype']) recordPlay(taste, { title: 'x', query }, 'ended', 1);
+  assert.equal(({}).ends, undefined);
+  assert.equal(({}).item, undefined);
+  assert.deepEqual(Object.keys(taste), []);
+});
