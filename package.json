@@ -47,6 +47,7 @@
       "release-notes.js",
       "mood-player.js",
       "queue-logic.js",
+      "diagnostics.js",
       "desktop/**",
       "public/**",
       "installer/uninstall-main.js",
