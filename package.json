@@ -5,6 +5,7 @@
   "description": "Control Echo Show and Samsung TV volume from your laptop",
   "main": "desktop/main.js",
   "scripts": {
+    "test": "node --test",
     "start": "node server.js",
     "app": "electron .",
     "icons": "node scripts/make-icon.js",
@@ -45,6 +46,7 @@
       "activity-log.js",
       "release-notes.js",
       "mood-player.js",
+      "queue-logic.js",
       "desktop/**",
       "public/**",
       "installer/uninstall-main.js",

@@ -34,6 +34,7 @@ const alexa = new Alexa();
 // Every request to Amazon goes through one gate (amazon-limiter.js): commands one at a time and spaced, reads spaced
 // and shared, all of it slower for a while after Amazon throttles
 const amazonGate = require('./amazon-limiter');
+const { judgeCheck, words } = require('./queue-logic');
 const PACE_MS = Number(process.env.COMMAND_GAP_MS || 1500);
 const events = new (require('events'))(); // 'listening', 'listen-error', 'login-needed', 'ready', 'log'
 // Activity log (activity-log.js): what was asked, what went to Amazon, what happened; shown on the Activity screen
@@ -791,42 +792,24 @@ async function playlistCheck() {
     // A podcast reports the show as its title and the episode below it: Alexa going on to another episode of
     // the show counts as moving on too (a Surprise mix then plays the next show)
     const title = (podcast && i.infoText?.title ? [i.infoText.title, i.infoText.subText1].filter(Boolean).join(' · ') : i.infoText?.title) || null;
-    // Not started yet: the Echo still reports the song before (a song queued twice in a row is told apart by its
-    // position: it's near its start). Counted like a stop, so a song Alexa never starts is still moved on from.
-    const stale = !run.title && title && title === run.prevTitle && !(i.progress?.mediaProgress <= since / 1000 + 5);
-    if (stale) {
-      if (++run.idle < 3) return;
-      console.log(`Queue: "${item?.title || item?.query}" didn't start (the Echo still shows "${title}"), on to the next`);
-      return await playlistStep(1);
+    // What the Echo's report means for this song (queue-logic.js): wait, it started, it's playing, or move on / stop
+    const d = judgeCheck(run, i, { since, now: Date.now(), title });
+    if (d.act === 'adopt' && podcast) {
+      // Alexa didn't find the show and played something else ("empire" became a song, "the a16z show" another
+      // podcast): on to the next one, unless that keeps happening
+      const want = item || {}, got = words(i.infoText?.title);
+      const same = words(`${want.title} ${want.query}`).some((w) => got.includes(w));
+      if (!/podcast/i.test(i.provider?.providerName || '') || !same) {
+        if (++podMisses <= 3) { console.log(`"${want.query}" didn't start as a podcast, skipping it`); run.why = 'podcast-miss'; return await playlistStep(1); }
+      } else podMisses = 0;
     }
-    if (i.state === 'PLAYING' && title) {
-      run.idle = 0;
-      if (!run.title && podcast) {
-        // Alexa didn't find the show and played something else ("empire" became a song, "the a16z show" another
-        // podcast): on to the next one, unless that keeps happening
-        const want = runItems(run)[run.index] || {}, got = words(i.infoText?.title);
-        const same = words(`${want.title} ${want.query}`).some((w) => got.includes(w));
-        if (!/podcast/i.test(i.provider?.providerName || '') || !same) {
-          if (++podMisses <= 3) { console.log(`"${runItems(run)[run.index]?.query}" didn't start as a podcast, skipping it`); return playlistStep(1); }
-        } else podMisses = 0;
-      }
-      if (!run.title) run.title = title;
-      if (title !== run.title) await playlistStep(1); // it moved on to something else
-      else {
-        if (i.progress?.mediaLength > 0) run.pos = { at: Date.now(), progress: i.progress.mediaProgress || 0, length: i.progress.mediaLength };
-        scheduleCrossfade(run, i.progress);
-      }
-    } else if (i.state === 'PAUSED') { run.idle = 0; clearTimeout(fadeTimer); } // paused by someone: wait
-    else {
-      // Stopped: at once when the song played to its end, otherwise after a few checks (a brief hiccup).
-      // A song that started and was stopped well before its end ("Alexa, stop") ends the list instead.
-      // Only once this song has played: before that, the position reported is the song before's
-      const pr = i.progress || {}, last = run.pos;
-      const ended = !!run.title && ((pr.mediaLength > 0 && pr.mediaProgress >= pr.mediaLength - 3)
-        || (last && last.progress + (Date.now() - last.at) / 1000 >= last.length - 10));
-      if (++run.idle < (ended ? 1 : 3)) return;
-      if (run.title && !ended) { console.log(`Queue stopped: "${run.title}" was stopped on the Echo`); return stopPlaylist(null, 'stopped'); }
-      await playlistStep(1); // played to its end, or never started (Alexa didn't find it): the next one
+    if (d.act === 'adopt' || d.act === 'playing') scheduleCrossfade(run, i.progress);
+    else if (d.act === 'paused') clearTimeout(fadeTimer);
+    else if (d.act === 'stop') { console.log(`Queue stopped: "${run.title}" was stopped on the Echo`); stopPlaylist(null, 'stopped'); }
+    else if (d.act === 'next') {
+      if (d.reason === 'stale') console.log(`Queue: "${item?.title || item?.query}" didn't start (the Echo still shows "${title}"), on to the next`);
+      run.why = d.reason;
+      await playlistStep(1);
     }
   } finally { plBusy = false; }
 }
@@ -1141,7 +1124,6 @@ const interleave = (groups) => {
   while (lists.some((g) => g.length)) for (const g of lists) if (g.length) out.push(g.shift());
   return out;
 };
-const words = (s) => (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && w !== 'the');
 const cached = {}; // key → { at, value }: Apple lookups, kept for a day (iTunes allows ~20 requests a minute)
 async function cachedJson(key, url, ms = 24 * 3600000) {
   const hit = cached[key];

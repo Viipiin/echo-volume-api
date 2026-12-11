@@ -99,7 +99,7 @@ Vipin picked B.
   (the voice "stop" takes a few seconds), so `ALERT_NOT_STOPPED` gets **one extra list read 15 s after each Stop
   press**, and **one after each Cancel made within 30 s of the alert's end** (it records whether the alert came back or
   rang). These presses are rare (a few a week); this is the only exception to "no extra Amazon requests".
-- **Regression fixture:** the real 5.4.0 failure is saved as `2026-12-11-queue-stale-transition.ndjson` (next to this
+- **Regression fixture:** the real 5.4.0 failure is saved as `test/fixtures/queue-stale-transition.ndjson` (moved from next to this
   file; one `[PLTRACE]` check per line). Expected verdicts: with 5.4.0's logic, the 19:20:32 check skips #1 while the
   Echo still reports #0 at 349/350 (a **stale read, not a real end**), and #2 then adopts #1's track
   (`QUEUE_OUT_OF_STEP`). With 5.4.1's logic, no skip happens. Move it to `test/fixtures/` when building.
