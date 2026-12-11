@@ -10,7 +10,6 @@
     if (sec && animate && !UI.reduced()) { sec.classList.remove('screen-in'); void sec.offsetWidth; sec.classList.add('screen-in'); }
     document.querySelectorAll('#tabbar [data-tab]').forEach((b) => b.classList.toggle('cur', b.dataset.tab === tab));
     document.querySelector('#tabbar [data-more]').classList.toggle('cur', !BAR_TABS.includes(tab));
-    $('tbPage').textContent = label(tab);
     document.title = tab === 'home' ? 'Echo Volume' : `${label(tab)} · Echo Volume`;
   }
   document.addEventListener('tabchange', (e) => onTab(e.detail, true));

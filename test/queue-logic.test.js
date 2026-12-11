@@ -71,3 +71,33 @@ test('a podcast that did start is adopted (M1)', () => {
   assert.equal(r.act, 'adopt');
   assert.equal(state.title, 'The a16z Show · Ep 1');
 });
+
+const { countMisses, signedOut } = require('../queue-logic');
+
+test('three songs in a row that never start stop the queue', () => {
+  let m = 0, r;
+  for (const reason of ['never-started', 'stale', 'never-started']) ({ misses: m, ...r } = countMisses(m, { act: 'next', reason }));
+  assert.equal(m, 3);
+  assert.equal(r.stop, true);
+});
+
+test('a song that starts sets the count back', () => {
+  let { misses } = countMisses(0, { act: 'next', reason: 'never-started' });
+  ({ misses } = countMisses(misses, { act: 'next', reason: 'stale' }));
+  ({ misses } = countMisses(misses, { act: 'adopt' }));
+  const r = countMisses(misses, { act: 'next', reason: 'never-started' });
+  assert.deepEqual(r, { misses: 1, stop: false });
+});
+
+test('songs that played to the end or were skipped are not misses', () => {
+  assert.deepEqual(countMisses(2, { act: 'next', reason: 'ended' }), { misses: 2, stop: false });
+  assert.deepEqual(countMisses(2, { act: 'next', reason: 'outside' }), { misses: 2, stop: false });
+  assert.deepEqual(countMisses(2, { act: 'playing' }), { misses: 2, stop: false });
+});
+
+test('signedOut recognises an expired Amazon sign-in', () => {
+  assert.equal(signedOut('401 Unauthorized'), true);
+  assert.equal(signedOut(new Error('Unauthorized')), true);
+  assert.equal(signedOut('Too many requests'), false);
+  assert.equal(signedOut(null), false);
+});

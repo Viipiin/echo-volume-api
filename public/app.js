@@ -120,7 +120,7 @@ function showVol(serial, v) {
   const isMuted = v === 0 && muted[serial] != null;
   el(serial, 'vol').innerHTML = s == null ? '–<small>unknown</small>' : isMuted ? `0<small>muted</small>` : `${s}<small>/ 10</small>`;
   el(serial, 'vol').classList.toggle('muted', isMuted);
-  if (s != null) el(serial, 'slider').value = s;
+  if (s != null && document.activeElement !== el(serial, 'slider')) el(serial, 'slider').value = s; // (not while it's being dragged)
   c.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('cur', +b.dataset.preset === s && !isMuted));
   const btn = c.querySelector('[data-act="mute"]');
   btn.textContent = isMuted ? 'Unmute' : 'Mute';
@@ -177,23 +177,20 @@ async function load() {
   if (!stOn) updateTv(); // the Alexa TV panel is hidden when SmartThings is connected
 }
 
-// Slider: debounce so dragging sends one command
+// Sliders: dragging only moves the number; the value is sent once, when the slider is let go (or a key moved it),
+// so a drag is one command to Amazon instead of several
 const timers = {};
 $('grid').addEventListener('input', (e) => {
   const m = e.target.closest('.mrow');
-  if (m) { // a member Echo's slider inside a group card
-    const serial = m.dataset.member, v = +e.target.value;
-    m.querySelector('b').textContent = v;
-    clearTimeout(timers[serial]);
-    timers[serial] = setTimeout(() => { delete timers[serial]; setLevel(serial, v); }, 150);
-    return;
-  }
+  if (m) { m.querySelector('b').textContent = e.target.value; return; } // a member Echo's slider inside a group card
   if (e.target.dataset.el !== 'slider') return;
   const serial = e.target.closest('.card').dataset.serial;
-  const v = +e.target.value;
-  el(serial, 'vol').innerHTML = `${v}<small>/ 10</small>`; el(serial, 'vol').classList.remove('muted');
-  clearTimeout(timers[serial]);
-  timers[serial] = setTimeout(() => { delete timers[serial]; setLevel(serial, v); }, 150);
+  el(serial, 'vol').innerHTML = `${+e.target.value}<small>/ 10</small>`; el(serial, 'vol').classList.remove('muted');
+});
+$('grid').addEventListener('change', (e) => {
+  const m = e.target.closest('.mrow');
+  if (m) return setLevel(m.dataset.member, +e.target.value);
+  if (e.target.dataset.el === 'slider') setLevel(e.target.closest('.card').dataset.serial, +e.target.value);
 });
 
 $('grid').addEventListener('click', async (e) => {
@@ -380,12 +377,8 @@ async function musicInit() {
 }
 
 // Volume row in the music card: the Echo (or group) the music plays on, same as its own card
-$('mVolSlider').oninput = () => {
-  const v = +$('mVolSlider').value;
-  $('mVolVal').textContent = v;
-  clearTimeout(timers.music);
-  timers.music = setTimeout(() => { delete timers.music; setLevel(musicTarget(), v); }, 150);
-};
+$('mVolSlider').oninput = () => { timers.music = true; $('mVolVal').textContent = $('mVolSlider').value; }; // (dragging: pushed values don't move it)
+$('mVolSlider').onchange = () => { delete timers.music; setLevel(musicTarget(), +$('mVolSlider').value); };
 document.querySelectorAll('[data-mvol]').forEach((b) => b.onclick = () => {
   const t = musicTarget(); if (!t) return;
   setLevel(t, (level[t] ?? 5) + +b.dataset.mvol);
@@ -420,8 +413,9 @@ function fullRows() {
 let tilesWidth = 0;
 new ResizeObserver(([e]) => { if (Math.round(e.contentRect.width) !== tilesWidth) { tilesWidth = Math.round(e.contentRect.width); fullRows(); } }).observe($('mTiles'));
 
+let mFrom = ''; // 'search' while the tiles are search results (the server then picks what plays after a song)
 function renderTiles(items, label, empty = 'No results.', full = false) {
-  mItems = items;
+  mItems = items; mFrom = '';
   $('mTiles').dataset.full = full ? '1' : '';
   $('mLabel').textContent = label;
   const playingAt = plOpen && plPlaying?.list === plOpen.id ? plPlaying.index : -1;
@@ -529,6 +523,7 @@ async function search() {
       : `/music/search?type=${mType}&limit=${$('mLimit').value}&sort=${sort}&q=${encodeURIComponent(q)}`);
     if (req !== mReq) return;
     renderTiles(items, `${radio ? 'Stations' : pod ? 'Podcasts' : 'Results'} for “${q}” · ${items.length}${sort ? (sort === 'newest' ? ' · newest first' : ' · oldest first') : ''}`);
+    mFrom = 'search';
     mStatus('');
   } catch (e) { if (req === mReq) mStatus(e.message, true); }
 }
@@ -571,7 +566,7 @@ $('mTiles').onclick = async (e) => {
   try {
     // Songs shown after this one keep playing when it ends
     const queue = it.type === 'song' ? mItems.slice(+t.dataset.i + 1).concat(mItems.slice(0, +t.dataset.i)).filter((x) => x.type === 'song') : undefined;
-    const r = await api('/music/play', { device: musicTarget(), query: it.query, item: it, queue });
+    const r = await api('/music/play', { device: musicTarget(), query: it.query, item: it, queue, from: mFrom });
     mStatus(`Playing on ${r.device}`);
     setTimeout(refreshNow, 2500); setTimeout(refreshNow, 6000);
   } catch (err) { mStatus(err.message, true); }
@@ -813,10 +808,10 @@ $('surprise').onclick = async (e) => {
   const b = e.target.closest('[data-surprise]'); if (!b || b.classList.contains('busy')) return;
   const kind = b.dataset.surprise, small = b.querySelector('small');
   b.classList.add('busy');
-  small.textContent = kind === 'song' ? 'Picking Hindi songs…' : 'Picking podcasts…';
+  small.textContent = kind === 'song' ? 'Picking Hindi songs…' : kind === 'mymix' ? 'Picking your songs…' : 'Picking podcasts…';
   try {
     const r = await api('/music/surprise', { device: musicTarget(), kind });
-    mStatus(kind === 'song' ? `Surprise: “${r.playing}” on ${r.device}` : `Surprise: the latest “${r.playing}” on ${r.device}`);
+    mStatus(kind === 'song' ? `Surprise: “${r.playing}” on ${r.device}` : kind === 'mymix' ? `My Mix: “${r.playing}” on ${r.device}` : `Surprise: the latest “${r.playing}” on ${r.device}`);
     b.classList.remove('busy');
     markSurprise(kind);
     setTimeout(refreshNow, 3000); setTimeout(refreshNow, 8000);

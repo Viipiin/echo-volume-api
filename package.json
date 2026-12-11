@@ -1,7 +1,7 @@
 {
   "name": "echo-volume-api",
   "productName": "Echo Volume",
-  "version": "5.5.0",
+  "version": "5.6.0",
   "description": "Control Echo Show and Samsung TV volume from your laptop",
   "main": "desktop/main.js",
   "scripts": {
@@ -50,6 +50,11 @@
       "diagnostics.js",
       "diagnostics-checks.js",
       "diagnostics-report.js",
+      "volume-sender.js",
+      "up-next.js",
+      "my-mix.js",
+      "timer-presets.js",
+      "bedtime.js",
       "desktop/**",
       "public/**",
       "installer/uninstall-main.js",

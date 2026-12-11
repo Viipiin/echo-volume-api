@@ -114,3 +114,24 @@ test('resolveDevice says when a name is unknown (I1)', () => {
   assert.deepEqual([...resolveDevice(dir, 'S1')], ['S1']);
   assert.equal(resolveDevice(dir, 'Kitchen'), null);
 });
+
+const { healthNote } = require('../diagnostics-report');
+
+test('healthNote: problems counted for the week, the worst first, in plain words', () => {
+  const s = { findings: [
+    { code: 'SONG_CUT_SHORT', severity: 'problem', count: 2 },
+    { code: 'COMMAND_HELD', severity: 'warning', count: 5 },
+    { code: 'ALEXA_BAD_REPLY', severity: 'problem', count: 1 },
+  ], gate: { throttles: 4 } };
+  const n = healthNote(s);
+  assert.equal(n.problems, 3);
+  assert.equal(n.title, 'Echo Volume this week: 3 problems');
+  assert.match(n.body, /^song cut short ×2, alexa bad reply ×1, command held ×5/);
+  assert.match(n.body, /Amazon throttled 4 times/);
+});
+
+test('healthNote: a quiet week says so', () => {
+  const n = healthNote({ findings: [], gate: { throttles: 0 } });
+  assert.equal(n.problems, 0);
+  assert.equal(n.title, 'Echo Volume this week: no problems');
+});

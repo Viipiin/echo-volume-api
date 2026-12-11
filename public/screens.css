@@ -5,8 +5,6 @@
 html:not(.app) .titlebar { display: none; }
 .app body { padding-top: var(--titlebar-h); }
 .titlebar { background: transparent; }
-.titlebar .tsep { opacity: 0.5; }
-.titlebar #tbPage { color: var(--muted); }
 .shell { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); min-height: 100vh; transition: grid-template-columns var(--d-base) var(--ease); }
 .app .shell { min-height: calc(100vh - var(--titlebar-h)); }
 .side { position: sticky; top: 0; height: 100vh; align-self: start; z-index: var(--z-side); overflow: hidden auto;
@@ -54,6 +52,8 @@ section.tab.screen-in { animation: screenIn var(--d-slow) var(--ease) both; }
 .link-accent { color: var(--accent); }
 .plbtns { margin: 0 0 12px; }
 .plnew.flush { margin: 0; }
+.gatewait { margin-top: 6px; width: fit-content; padding: 3px 10px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--surface-2);
+  color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .seekbadge { margin-top: 6px; width: fit-content; padding: 3px 10px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-ink);
   font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
@@ -165,11 +165,12 @@ button:disabled { opacity: 0.5; cursor: default; }
 .mvol button { width: 32px; min-height: 32px !important; padding: 0 !important; border-radius: 50% !important; }
 .mvol b { min-width: 22px; text-align: right; font-variant-numeric: tabular-nums; color: var(--accent); }
 /* Surprise me */
-.surprise { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 4px; }
+.surprise { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 14px 0 4px; }
 .sbtn { position: relative; overflow: hidden; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 14px; border: 0; border-radius: var(--r-lg);
   color: #fff; font: inherit; text-align: left; cursor: pointer; box-shadow: 0 8px 22px -10px var(--glow-c); transition: transform var(--d-fast) var(--ease), box-shadow 200ms var(--ease), filter 200ms; }
 .sbtn.song { --glow-c: #e8436f; background: linear-gradient(120deg, #ff5f6d 0%, #e8436f 45%, #b8338f 100%); }
 .sbtn.pod { --glow-c: #5b5bf0; background: linear-gradient(120deg, #2cc3f0 0%, #5b5bf0 50%, #8a3ff0 100%); }
+.sbtn.mix { --glow-c: #f0a020; background: linear-gradient(120deg, #f7b733 0%, #f0a020 40%, #e0603a 100%); }
 .sbtn::after { content: ""; position: absolute; inset: 0; transform: translateX(-120%); pointer-events: none; background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.28) 50%, transparent 70%); }
 .sbtn:hover { transform: translateY(-1px); box-shadow: 0 12px 28px -10px var(--glow-c); filter: saturate(1.1); }
 .sbtn:hover::after { transform: translateX(120%); transition: transform 0.7s ease; }

@@ -130,4 +130,20 @@ function formatText(s) {
   return out.join('\n') + '\n';
 }
 
-module.exports = { readEvents, summarize, formatText, parseSince, deviceNames, deviceNamesIn, resolveDevice };
+// The weekly health note (backlog #9): a summary's findings as one notification, so problems are known without asking.
+// problems: how many findings were problems (warnings are listed, not counted)
+function healthNote(s) {
+  const sev = (f) => SEVERITY[f.severity] ?? 2;
+  const list = [...(s.findings || [])].sort((a, b) => sev(a) - sev(b) || b.count - a.count);
+  const problems = list.filter((f) => f.severity === 'problem').reduce((n, f) => n + f.count, 0);
+  const named = list.slice(0, 3).map((f) => `${f.code.toLowerCase().replace(/_/g, ' ')} ×${f.count}`);
+  const throttles = s.gate?.throttles || 0;
+  const parts = [named.join(', '), throttles ? `Amazon throttled ${throttles} time${throttles === 1 ? '' : 's'}` : ''].filter(Boolean);
+  return {
+    problems,
+    title: `Echo Volume this week: ${problems ? `${problems} problem${problems === 1 ? '' : 's'}` : 'no problems'}`,
+    body: parts.length ? `${parts.join('. ')}.` : 'Everything worked as it should.',
+  };
+}
+
+module.exports = { readEvents, summarize, formatText, parseSince, deviceNames, deviceNamesIn, resolveDevice, healthNote };

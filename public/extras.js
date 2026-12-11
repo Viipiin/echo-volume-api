@@ -26,6 +26,7 @@
     const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
     return hh ? `${hh}:${pad(mm)}:${pad(ss)}` : `${mm}:${pad(ss)}`;
   };
+  const fmtMinutes = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`);
   const statusIn = (id) => (t, err) => {
     const s = $(id); if (!s) return;
     s.textContent = t; s.classList.toggle('err', !!err);
@@ -97,6 +98,22 @@
   document.querySelector('header .conn').after(live);
   let nowTimer = null;
   const refreshNowSoon = () => { clearTimeout(nowTimer); nowTimer = setTimeout(refreshNow, 600); };
+  // While Amazon holds commands (a throttle, a queue of them), the player says so and counts down, so a slow
+  // Play doesn't look like nothing happened. 'gate' events come when the queue changes; the count runs here.
+  let gateEnd = 0, gateTick = null;
+  function showGate(g) {
+    const wait = g.waitingCommands > 0 || g.heldUntil ? g.etaMs : 0;
+    gateEnd = wait > 3000 ? Date.now() + wait : 0;
+    clearInterval(gateTick);
+    const draw = () => {
+      const left = Math.round((gateEnd - Date.now()) / 1000);
+      $('gateWait').hidden = left <= 0;
+      if (left > 0) $('gateWait').textContent = `Starting… Amazon is busy, ~${left} s`;
+      else clearInterval(gateTick);
+    };
+    draw();
+    if (gateEnd) gateTick = setInterval(draw, 1000);
+  }
   function connectLive() {
     const es = new EventSource('/api/events' + (key ? `?key=${enc(key)}` : ''));
     const on = (type, fn) => es.addEventListener(type, (e) => { try { fn(JSON.parse(e.data || '{}')); } catch {} });
@@ -108,6 +125,7 @@
     on('dnd', () => loadDnd());
     on('lists', () => { if (tab === 'lists') loadLists(); });
     on('eq', (d) => showEq(d.serial, d));
+    on('gate', (d) => showGate(d));
     on('bluetooth', () => { if (tab === 'settings') loadBluetooth(); });
     on('activity', (d) => addHistory(d));
     on('scene', (d) => sceneProgress(d));
@@ -154,6 +172,7 @@
           </span>
           <button class="go" type="submit">Set</button>
         </form>
+        <div class="chips presets-row" id="alPresets" hidden></div>
         <div class="status" id="alStatus"></div>
       </div>
       <div class="card xcard"><div class="top"><span class="name">Timers</span></div><div class="alist" id="alTimers"></div></div>
@@ -183,12 +202,33 @@
       alStatus('Asking Alexa…');
       try {
         const r = await api('/alerts', body);
-        alStatus(`Said “${r.said}” on ${r.device}`);
+        alStatus(`Said “${r.said}” on ${r.device}${r.preset ? ` · saved “${body.label.trim()}” as a one-tap timer` : ''}`);
+        if (r.presets) drawPresets(r.presets);
         if (type === 'reminder') $('alText').value = '';
         if (type === 'timer') $('alLabel').value = '';
       } catch (err) { alStatus(err.message, true); }
       finally { if (btn) btn.disabled = false; }
     };
+    // One-tap timers: a named timer set twice becomes one (the server keeps them); ✕ removes one
+    let presets = [];
+    function drawPresets(list) {
+      presets = list || [];
+      $('alPresets').hidden = !presets.length;
+      $('alPresets').innerHTML = presets.map((x, i) => `<span class="preset"><button type="button" class="chip" data-pi="${i}">${UI.icon('timer', 'sm')}${esc(x.label)} · ${esc(fmtMinutes(x.minutes))}</button><button type="button" class="chip x" data-prm="${i}" aria-label="Remove the ${esc(x.label)} timer" title="Remove">${UI.icon('close', 'sm')}</button></span>`).join('');
+    }
+    $('alPresets').onclick = async (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      const rm = b.dataset.prm != null, x = presets[+(rm ? b.dataset.prm : b.dataset.pi)]; if (!x) return;
+      b.disabled = true;
+      try {
+        if (rm) return drawPresets(await api('/timer-presets/remove', x));
+        alStatus('Asking Alexa…');
+        const r = await api('/alerts', { type: 'timer', device: $('alDevice').value, minutes: x.minutes, label: x.label });
+        alStatus(`Said “${r.said}” on ${r.device}`);
+      } catch (err) { alStatus(err.message, true); }
+      finally { b.disabled = false; }
+    };
+    api('/timer-presets').then(drawPresets).catch(() => {});
     $('alShowOff').onchange = renderAlerts;
     for (const id of ['alTimers', 'alAlarms', 'alReminders']) $(id).onclick = alertAction;
     whenDevices().then(() => {
@@ -211,9 +251,11 @@
       <div class="amain">${main}</div><div class="asub">${sub}</div><div class="aact">${actions}</div></div>`;
     const del = `<button data-act="delete" title="Delete" aria-label="Delete">${UI.icon('close', 'sm')}</button>`;
     const tm = alerts.filter((a) => a.type === 'timer' && a.status !== 'OFF');
+    // One that has rung (it stays listed until it's stopped): one tap stops it and takes it off the list
     $('alTimers').innerHTML = tm.length ? tm.map((a) => row(a,
       `<b class="countdown" ${a.at ? `data-at="${a.at}"` : ''}>${a.at ? fmtLeft(a.at - Date.now()) : 'Paused'}</b> ${esc(a.label || 'Timer')}`,
-      esc(a.deviceName), `<button data-act="delete">Cancel</button>`)).join('') : '<div class="empty small">No timers running.</div>';
+      esc(a.deviceName), a.at && a.at <= Date.now() && a.deviceName !== 'Alexa app' ? `<button data-act="stop" class="danger">${UI.icon('stop', 'sm')}Stop &amp; remove</button>`
+        : `<button data-act="delete">Cancel</button>`)).join('') : '<div class="empty small">No timers running.</div>';
     const showOff = $('alShowOff').checked;
     const al = alerts.filter((a) => a.type === 'alarm' && (showOff || a.status !== 'OFF'));
     const offCount = alerts.filter((a) => a.type === 'alarm' && a.status === 'OFF').length;
@@ -238,6 +280,12 @@
     const a = alerts.find((x) => x.id === id);
     try {
       if (t.dataset.act === 'toggle') { await api('/alerts/toggle', { id, on: t.checked }); alStatus(t.checked ? 'Alarm on' : 'Alarm off'); }
+      if (t.dataset.act === 'stop') {
+        t.disabled = true;
+        const r = await api('/alerts/stop', { device: a?.device, id });
+        if (r.removed) { alerts = alerts.filter((x) => x.id !== id); renderAlerts(); decorateCards(); }
+        alStatus(r.removed ? 'Stopped and removed' : 'Stopped');
+      }
       if (t.dataset.act === 'delete') {
         if (a?.type !== 'timer' && !(await UI.confirm(`Delete this ${a?.type || 'item'}${a?.label ? ` “${a.label}”` : ''}?`, { ok: 'Delete', danger: true }))) return;
         await api('/alerts/delete', { id });
@@ -647,6 +695,7 @@
         <label class="toggle setrow"><span>When a timer or alarm goes off</span><span class="switch"><input type="checkbox" data-notify="alerts" /><span></span></span></label>
         <label class="toggle setrow"><span>When the song changes (Echo music is playing on)</span><span class="switch"><input type="checkbox" data-notify="songs" /><span></span></span></label>
         <label class="toggle setrow"><span>When a mood starts (a mood that stops on a problem always says so)</span><span class="switch"><input type="checkbox" data-notify="moods" /><span></span></span></label>
+        <label class="toggle setrow"><span>Once a week: how Echo Volume did (problems the diagnostics record found)</span><span class="switch"><input type="checkbox" data-notify="health" /><span></span></span></label>
         <label class="setrow"><span>Countdown card before a timer, alarm or reminder ends (bottom right${isApp ? ', also over other windows while the app is hidden' : ''})</span>
           <select data-notify-num="countdown" aria-label="Countdown card"><option value="0">Off</option><option value="10">10 seconds</option><option value="20">20 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option></select></label>
         <p class="kind">${isApp ? 'Shown as Windows notifications.' : 'Shown in this page, and as browser notifications while it is in the background.'}</p>

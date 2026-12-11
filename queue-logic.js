@@ -41,4 +41,16 @@ function judgeCheck(state, info, { since = 0, now = Date.now(), title = info?.in
   return { act: 'next', reason: ended ? 'ended' : 'never-started' }; // or never started (Alexa didn't find it)
 }
 
-module.exports = { judgeCheck, words };
+// Queue safety (backlog #3): songs in a row that never started. Once MISS_LIMIT of them were moved on from, the queue
+// stops instead of running through the list (one signed-out run used up 25 songs in 8 minutes). A song that starts
+// sets it back to 0. countMisses(misses, decision) → { misses, stop }
+const MISS_LIMIT = 3;
+function countMisses(misses, d) {
+  if (d.act === 'adopt') return { misses: 0, stop: false };
+  if (d.act !== 'next' || !['stale', 'never-started'].includes(d.reason)) return { misses, stop: false };
+  return { misses: misses + 1, stop: misses + 1 >= MISS_LIMIT };
+}
+// Amazon's answer when the sign-in has expired (alexa-remote2: "401 Unauthorized"): no song will start until it's renewed
+const signedOut = (error) => /401|unauthori[sz]ed/i.test(String(error || ''));
+
+module.exports = { judgeCheck, words, countMisses, signedOut, MISS_LIMIT };

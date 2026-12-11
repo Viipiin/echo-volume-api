@@ -289,7 +289,7 @@ function validateMood(x, { partial = false } = {}) {
 // ---------- the state kept in ui-state.json (store.moods) ----------
 const DEFAULT_STATE = () => ({
   v: 1, custom: [], overrides: {}, hidden: [], favorites: [], last: null,
-  prefs: { ambience: true, freqRatio: 3, language: 'hindi' }, history: [], scores: {}, seen: {},
+  prefs: { ambience: true, freqRatio: 3, language: 'hindi' }, history: [], scores: {}, seen: {}, retired: {},
 });
 const LIMITS = { custom: 50, favorites: 30, history: 300, phrasesPerMood: 40, seenDays: 3 };
 const BUILT_IN_IDS = new Set(BUILT_IN.map((x) => x.id));
@@ -329,8 +329,31 @@ function migrate(raw, log = () => {}) {
   if (Number(raw.scoresAt)) s.scoresAt = Number(raw.scoresAt);
   const old = Date.now() - LIMITS.seenDays * 86400000;
   for (const [k, at] of Object.entries(raw.seen && typeof raw.seen === 'object' ? raw.seen : {})) if (Number(at) > old) s.seen[k] = Number(at);
+  // Retired phrases (notePhrase): of moods that still exist, and not long past their retirement
+  const gone = Date.now() - 2 * RETIRE_DAYS * 86400000;
+  for (const [k, r] of Object.entries(raw.retired && typeof raw.retired === 'object' ? raw.retired : {})) {
+    if (!known(k.split('|')[0]) || !(Number(r?.n) > 0) || (r.at && !(Number(r.at) > gone))) continue;
+    s.retired[k] = { n: Math.min(99, Math.round(Number(r.n))), ...(r.at ? { at: Number(r.at) } : {}) };
+  }
   return s;
 }
+
+// Phrases that never play are retired (the 2026 log: "alpha wave relaxation music" tried 4 times, a Feel-Good mix
+// ended after 3 phrases Apple Music didn't have). After RETIRE_AFTER misses in a row (Alexa couldn't find it, or
+// nothing started) a phrase is left out of its mood's mix for RETIRE_DAYS, then has one more chance; playing once
+// starts its count over. state.retired: "moodId|phrase" → { n (misses in a row), at (when retired) }
+const RETIRE_AFTER = 2, RETIRE_DAYS = 30;
+const expired = (r, now) => !r.at || now - r.at >= RETIRE_DAYS * 86400000;
+// → 'retired' when this miss retired it
+function notePhrase(state, key, ok, now = Date.now()) {
+  const all = (state.retired ||= {});
+  if (ok) { delete all[key]; return null; }
+  const r = (all[key] ||= { n: 0 });
+  r.n++;
+  if (r.n >= RETIRE_AFTER && expired(r, now)) { r.at = now; return 'retired'; }
+  return null;
+}
+const isRetired = (state, key, now = Date.now()) => { const r = state.retired?.[key]; return !!r && r.n >= RETIRE_AFTER && !expired(r, now); };
 
 // The moods to show and play: built-ins (with the user's changes, minus deleted ones), then the user's own
 function resolveMoods(state) {
@@ -371,4 +394,4 @@ function suggestMood(now, state, moods = resolveMoods(state)) {
   return { part, suggestions: scored.sort((a, b) => b.score - a.score).slice(0, 3).map(({ moodId, reason }) => ({ moodId, reason })) };
 }
 
-module.exports = { GROUPS, LANGUAGES, MIXES, languageOk, languagesOf, VOCALS, ICONS, BUILT_IN, LIMITS, validateMood, migrate, resolveMoods, builtInMood, suggestMood, partOfDay, DEFAULT_STATE, cleanPhrase };
+module.exports = { GROUPS, LANGUAGES, MIXES, languageOk, languagesOf, VOCALS, ICONS, BUILT_IN, LIMITS, validateMood, migrate, resolveMoods, builtInMood, suggestMood, partOfDay, DEFAULT_STATE, cleanPhrase, notePhrase, isRetired, RETIRE_AFTER, RETIRE_DAYS };

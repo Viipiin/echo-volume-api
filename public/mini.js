@@ -83,6 +83,11 @@ $('list').addEventListener('input', (e) => {
   const id = e.target.closest('.item').dataset.id, v = +e.target.value, isTv = id === 'tv';
   state[id] = { v, muted: false };
   show(id, v, isTv ? 100 : 10, false);
+});
+// Sent once the slider is let go: a drag is one command to Amazon
+$('list').addEventListener('change', (e) => {
+  if (e.target.dataset.el !== 'slider') return;
+  const id = e.target.closest('.item').dataset.id, v = +e.target.value, isTv = id === 'tv';
   debounce(id, () => (isTv ? api('/st/tv/volume', { level: v }) : api('/volume', { device: id, level: v * 10 })).then(() => err(id)).catch((x) => err(id, x.message)));
 });
 $('list').addEventListener('click', async (e) => {

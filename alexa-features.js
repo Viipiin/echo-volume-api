@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const express = require('express');
 const QRCode = require('qrcode');
 const { ALERT_READBACK_MS, alertRinging } = require('./diagnostics-checks');
+const { noteTimer, removePreset } = require('./timer-presets');
 
 module.exports = function features(ctx) {
   const {
@@ -47,6 +48,8 @@ module.exports = function features(ctx) {
   });
   setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 25000).unref();
   events.on('theme', (theme) => broadcast('theme', { theme }));
+  events.on('health', (n) => broadcast('alert', { title: n.title, body: n.body })); // the weekly health note (server.js)
+  events.on('gate', (g) => broadcast('gate', g)); // Amazon's queue: commands waiting and about how long (server.js)
   events.on('mood', (m) => broadcast('mood', m)); // mood-player.js: started, new phrase, new track, stopped
   events.on('log', (list) => broadcast('log', { entries: list })); // activity log entries added or changed (server.js)
 
@@ -93,9 +96,9 @@ module.exports = function features(ctx) {
   }
 
   // ---------- Notifications: timers/alarms going off, song changes (desktop app and browser) ----------
-  router.get('/notify', (_req, res) => res.json(store.notify));
+  router.get('/notify', (_req, res) => res.json({ health: true, ...store.notify }));
   router.post('/notify', (req, res) => {
-    for (const k of ['alerts', 'songs', 'moods']) if (typeof req.body?.[k] === 'boolean') store.notify[k] = req.body[k];
+    for (const k of ['alerts', 'songs', 'moods', 'health']) if (typeof req.body?.[k] === 'boolean') store.notify[k] = req.body[k];
     // Seconds before a timer, alarm or reminder ends that its countdown card shows (0 = off)
     if (req.body?.countdown != null) {
       const s = Math.round(Number(req.body.countdown));
@@ -270,8 +273,18 @@ module.exports = function features(ctx) {
     } else throw httpErr(400, '"type" must be timer, alarm or reminder');
     await textCommand(dev, say);
     refreshAlertsSoon(4000);
-    res.json({ device: dev.accountName, said: say });
+    // The same named timer a second time: a one-tap preset from now on (timer-presets.js)
+    const preset = b.type === 'timer' && noteTimer(timerPresets(), { label: b.label, minutes: Number(b.minutes) });
+    if (b.type === 'timer') saveStore();
+    res.json({ device: dev.accountName, said: say, preset, presets: timerPresets().list });
   }));
+  const timerPresets = () => (store.timerPresets ||= { list: [], seen: {} });
+  router.get('/timer-presets', (_req, res) => res.json(timerPresets().list));
+  router.post('/timer-presets/remove', (req, res) => {
+    removePreset(timerPresets(), { label: req.body?.label, minutes: Number(req.body?.minutes) });
+    saveStore();
+    res.json(timerPresets().list);
+  });
 
   const rawAlert = (id) => {
     const n = alertsRaw.find((x) => x.id === id);
@@ -321,9 +334,16 @@ module.exports = function features(ctx) {
       || alertList().find((a) => a.device === d.serialNumber && a.status === 'ON' && a.at && a.at <= Date.now() + 2000);
     diag.record('alert', { what: 'stop', alertId: ringing?.id || null, type: ringing?.type || null, at: ringing?.at || null }, { device: d.serialNumber, src: 'alerts', ref: activity.current()?.id || null });
     await textCommand(d, 'stop');
+    // A timer that rang is done: Stop also takes it off the list, which used to be a second tap every time
+    const n = ringing?.type === 'timer' && alertsRaw.find((x) => x.id === ringing.id);
+    let removed = false;
+    if (n) {
+      try { await p((cb) => alexa.deleteNotification(n, cb)); alertsRaw = alertsRaw.filter((x) => x !== n); scheduleAlerts(); broadcast('alerts'); removed = true; }
+      catch (e) { console.log('Stop: removing the timer failed:', e.message); }
+    }
     refreshAlertsSoon(2500);
     alertReadback('stop', d.serialNumber, ringing?.id || null, ALERT_READBACK_MS);
-    res.json({ stopped: true, device: d.accountName });
+    res.json({ stopped: true, removed, device: d.accountName });
   }));
   router.post('/alerts/toggle', wrap(async (req, res) => {
     const n = rawAlert(req.body?.id);
