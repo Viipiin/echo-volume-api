@@ -50,7 +50,7 @@ module.exports = function moodPlayer(ctx) {
   // language gets an even share however many phrases it has.
   function pickMood(m, o, avoid, lastLang) {
     const s = state(), scores = s.scores[m.id] || {}, now = Date.now();
-    const all = pool(m, o).filter((x) => !avoid.has(x.text));
+    const all = pool(m, o).filter((x) => !avoid.has(x.text) && !M.isRetired(s, key(m, x.text), now)); // (all retired: the fallback below)
     const fresh = all.filter((x) => !(now - (s.seen[key(m, x.text)] || 0) < SEEN_MS));
     let from = fresh.length ? fresh : (all.length ? all : pool(m, o)).sort((a, b) => (s.seen[key(m, a.text)] || 0) - (s.seen[key(m, b.text)] || 0)).slice(0, 3);
     if (M.languagesOf(o.language).length > 1) {
@@ -133,7 +133,7 @@ module.exports = function moodPlayer(ctx) {
       c.item = item; c.phraseAt = Date.now(); c.tracks = 0;
       item.log = activity.current(); // this phrase's activity entry (server.js playlistPlay)
       if (item.log && item.layer === 'mood') {
-        logs.set(item.log.id, { mood: c.mood, query: item.query });
+        logs.set(item.log.id, { mood: c.mood, query: item.query, item });
         if (logs.size > 50) logs.delete(logs.keys().next().value);
       }
       activity.update(item.log, { title: item.layer === 'frequency' ? `${c.mood.name}: healing frequency “${item.query}”` : `${c.mood.name}: “${item.query}”` });
@@ -171,7 +171,7 @@ module.exports = function moodPlayer(ctx) {
       const title = i.infoText?.title || null;
       const stale = !!item.before && title === item.before;
       const ok = i.state === 'PLAYING' && /apple/i.test(i.provider?.providerName || '') && !stale;
-      if (ok) { c.fails = 0; activity.note(item.log, `Playing on Apple Music${title ? `: ${title}${i.infoText.subText1 ? ` · ${i.infoText.subText1}` : ''}` : ''}`); return; }
+      if (ok) { c.fails = 0; if (item.layer === 'mood') M.notePhrase(state(), key(c.mood, item.query), true); activity.note(item.log, `Playing on Apple Music${title ? `: ${title}${i.infoText.subText1 ? ` · ${i.infoText.subText1}` : ''}` : ''}`); return; }
       if (i.state === 'PAUSED' && title && !stale) return; // paused by someone: leave it
       const why = stale ? `Still playing the track from before (${title}): Alexa most likely didn't find this phrase`
         : `Nothing started within ${VERIFY_MS / 1000}s (${i.state || 'no player state'}${i.provider?.providerName ? `, ${i.provider.providerName}` : ''})`;
@@ -186,12 +186,21 @@ module.exports = function moodPlayer(ctx) {
     item.finished = true;
     console.log(`Mood "${c.mood.name}": "${item.query}" didn't start: ${why}`);
     activity.note(item.log, `${why}: trying the next phrase`, 'problem');
+    if (item.layer === 'mood') missed(c.mood, item.query, item.log);
     if (c.fails >= MAX_FAILS) {
       // Most often Alexa answered "I couldn't find any …": Apple Music only finds artist, song, album and playlist names
       c.error = `Nothing started on ${c.device} for "${c.failed.slice(-MAX_FAILS).join('", "')}". If Alexa said "I couldn't find…", edit the mood's phrases to artist, song, album or playlist names. Otherwise check that the Echo is online and Apple Music is linked in the Alexa app (Settings → Music & Podcasts).`;
       return stopPlaylist(c.serial, 'error');
     }
     playlistStep(1).catch((e) => console.log('Mood: next phrase failed:', e.message));
+  }
+  // A mood phrase that didn't play: counted once per turn; the second miss in a row retires it (moods.js, notePhrase)
+  function missed(m, query, log) {
+    const retired = M.notePhrase(state(), key(m, query), false) === 'retired';
+    saveStore();
+    if (!retired) return;
+    console.log(`Mood "${m.name}": retired "${query}" (didn't play twice in a row)`);
+    activity.note(log, `Retired for ${M.RETIRE_DAYS} days: it didn't play twice in a row, so the mix leaves it out`, 'problem');
   }
   function prune() {
     const s = state(), old = Date.now() - SEEN_MS;
@@ -355,6 +364,7 @@ module.exports = function moodPlayer(ctx) {
       activity.note(entry, 'Apple Music doesn\'t have this phrase: it will rarely be picked again');
       const c = cur;
       if (c && c.item?.log === entry && !c.item.finished) fail(c, c.item, 'Alexa couldn\'t find it on Apple Music');
+      else if (!p.item?.finished) missed(p.mood, p.query, entry); // (no longer the one playing, and never judged: counted here)
     },
     // A song favourited while a mood plays (on the Echo music plays on)
     onFavorite() { const c = cur; if (c && c.item?.layer === 'mood' && c.serial === store.musicDevice) { score(c.mood, c.item.query, 1); saveStore(); } },

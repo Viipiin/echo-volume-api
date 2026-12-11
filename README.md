@@ -27,6 +27,10 @@ server with a web UI and a REST API, also packaged as a Windows desktop app.
 server.js            Express server: REST API, Alexa login, live events, scheduler
 alexa-features.js    Alexa features (alerts, lists, routines, music, scenes…)
 smartthings.js       Samsung SmartThings OAuth + TV control
+queue-logic.js       What a queue check makes of the Echo's report (start, move on, stop)
+diagnostics*.js      Diagnostics record, its built-in checks and the report (see Diagnostics)
+scripts/diag-report.js  The diagnostics report from the command line
+test/                Tests (npm test)
 public/              Web UI (index.html, mini.html, smartthings.html, theme.css, PWA manifest)
 desktop/             Electron app: main.js (window, tray, hotkeys), osd.html (volume overlay)
 build/               App and tray icons used by electron-builder
@@ -38,6 +42,7 @@ scripts/make-icon.js Generates the icons
 |---|---|
 | `npm start` | Run the server + web UI at http://localhost:5005 |
 | `npm run app` | Run the desktop app in development |
+| `npm test` | Run the tests |
 | `npm run build:all` | Build the Windows installer: `dist-installer/Echo-Volume-Setup-<version>.exe` (see [installer/README.md](installer/README.md)) |
 | `npm run dist` | Older NSIS installer into `dist/` (fallback only) |
 | `npm run unlock` | Free the build folders when a build fails with `EBUSY: resource busy or locked` (quits Echo Volume, closes what holds the files). Runs by itself before `build:app` and `dist` |
@@ -103,6 +108,15 @@ Link the **Apple Music** and **Apple Podcasts** skills in the Alexa app once. Th
   India's Technology and History charts). ⏭ skips to the next pick; tap again for a new mix; playing anything else
   ends it. What a Surprise played is left out of new mixes for 3 days. If Alexa can't find a show (or plays another
   one), it's skipped.
+- **My Mix** plays what you like, without end: favourites, songs you listened to the end and recent plays, taking
+  turns with popular songs by the artists you like most. Each song a queue moves on from counts as played to the end
+  or skipped; songs skipped more than played are left out.
+- **Up next after a search:** playing a song from search results queues more by that artist, taking turns with the
+  results that are other songs (not other songs of the same title).
+- **Sleep timer** of 15 minutes or more fades the volume down over its last 10–12 minutes, pauses, then sets the volume
+  back. Changing the volume yourself during the fade ends it.
+- **Amazon busy:** while Amazon holds a command (a throttle, or commands queued), the player shows about how long.
+- **Queues stop** after 3 songs in a row that don't start, and at once when Amazon answers 401 (sign-in expired).
 - −15/−10/+10/+15 skip within the track or episode.
 - **Crossfade** (in an open playlist: Off / 5 / 10 / 15 s) applies to playlists and to songs queued from search
   results. An Echo plays one song at a time, so the songs can't overlap. Instead the volume steps down near the end of a song
@@ -213,6 +227,39 @@ on **Problems** so you can check now and then and fix what isn't working.
 The API is `GET /api/activity` (`?status=issues`, `source=`, `q=`, `top=1`, `before=`, `limit=`), `GET /api/activity/:id`
 (an entry with its steps), `GET /api/activity/reads?hours=24`, `GET /api/activity/export` and `POST /api/activity/clear`.
 
+## Diagnostics
+
+The activity log says what Echo Volume asked Amazon to do. The diagnostics record says what the Echos **then did**,
+which is where problems like "Amazon said OK but it kept ringing" or "the queue skipped a song" show up. It is kept in
+`diagnostics\YYYY-MM-DD.ndjson` next to `activity.json`, one JSON event per line, for 14 days.
+
+- **What's recorded**, all from things Echo Volume already receives:
+  - Amazon's push updates: music starting, stopping and finishing, volume, alarms changed, what was heard
+  - what the Echo reported each time the player was read, when something changed
+  - each command, how long Amazon held it, and Alexa's reply
+  - each step of a queue or mood: song asked for, sent, started, moved on and **why**
+  - Stop and Cancel for alarms and timers, and whether it was still ringing afterwards
+  - errors
+- **Built-in checks** flag known problems as they happen, each with the events that prove it:
+
+  | Code | Meaning |
+  |---|---|
+  | `SONG_CUT_SHORT` | the queue moved on before 80% of a song that had started (not a skip you made) |
+  | `SONG_NEVER_STARTED` | a queued song never played |
+  | `QUEUE_OUT_OF_STEP` | the Echo is playing a different song from the one the queue thinks it is |
+  | `SLOW_START` | a song showed up more than 20 s after the command went out (`UNVERIFIED_START`: nothing seen within 60 s) |
+  | `COMMAND_HELD` | Amazon throttled, or a command waited more than 10 s in the request gate |
+  | `ALERT_NOT_STOPPED` | still ringing 15 s after Stop |
+  | `ALEXA_BAD_REPLY` | "I couldn't find…" and similar |
+  | `USER_RETRY` | the same action again within 15 s, or Stop then Delete: it probably didn't work the first time |
+  | `PUSH_DOWN` | Amazon's push connection down for over 2 minutes |
+  | `REPEATED_ERROR` | the same error 3 times in 10 minutes |
+
+- **Read it**, even with the app closed: `node scripts/diag-report.js [--since 24h|7d|90m] [--device Sonu] [--json]`,
+  or `GET /api/diagnostics/report?since=24h&device=Sonu`. The raw events: `GET /api/diagnostics/timeline?from=1h&device=Sonu&kind=queue`.
+- It sends nothing extra to Amazon, except one read of the alarms list 15 s after a Stop, or after a Cancel in an
+  alert's last 30 seconds.
+
 ## What's new (release notes)
 
 After an update, Echo Volume shows **What's new** once on each device (this PC, the desktop app, a phone), with
@@ -253,7 +300,7 @@ All endpoints are under `/api`. `device` accepts an Echo or group name (or part 
 | GET | `/api/podcasts/:id/episodes` | — | A podcast's recent episodes |
 | POST | `/api/podcasts/play` | `{ "device", "podcast": "show name", "latest": true }` | Play the latest episode (or the show) on Apple Podcasts |
 | POST | `/api/music/play` | `{ "device", "query", "provider": "TUNEIN"?, "item"? }` | Play on Apple Music (or TuneIn); without `query`: resume |
-| POST | `/api/music/surprise` | `{ "device", "kind": "song" \| "podcast" }` | Start a Surprise mix (popular Hindi songs, or podcasts to learn from) that keeps going |
+| POST | `/api/music/surprise` | `{ "device", "kind": "song" \| "podcast" \| "mymix" }` | Start a Surprise mix (popular Hindi songs, or podcasts to learn from) or My Mix, that keeps going |
 | POST | `/api/music/pause`, `/next`, `/previous` | `{ "device" }` | Playback controls |
 | POST | `/api/music/seek` | `{ "device", "seconds": 15 }` | Skip forward (negative: back) |
 | POST | `/api/music/shuffle`, `/repeat` | `{ "device", "on": true }` | Where the source allows it (see `/api/music/now`) |
@@ -293,7 +340,9 @@ All endpoints are under `/api`. `device` accepts an Echo or group name (or part 
 | GET / POST | `/api/eq` | `?device=` / `{ "device", "bass", "mid", "treble" }` | Equalizer (−6…+6) |
 | POST | `/api/screen` | `{ "device", "on": false }` | Echo Show screen on/off |
 | GET / POST | `/api/bluetooth`, `/connect`, `/disconnect` | — / `{ "device", "address" }` | Paired Bluetooth devices |
-| GET / POST | `/api/notify` | `{ "alerts": true, "songs": false }` | Notification settings |
+| GET / POST | `/api/notify` | `{ "alerts": true, "songs": false, "health": true }` | Notification settings (`health`: the weekly health note) |
+| GET | `/api/timer-presets` | | One-tap timers (a named timer set twice becomes one) |
+| POST | `/api/timer-presets/remove` | `{ "label", "minutes" }` | Remove a one-tap timer |
 | GET / POST | `/api/ui` | `{ "theme": "system\|light\|dark\|midnight" }` | Theme (shared with the desktop app) |
 | GET / POST | `/api/lan`, `/api/lan/qr` | `{ "enabled": true, "newKey"? }` | Phone access (this PC only) |
 | GET | `/api/events` | — | Server-sent events: volume, media, alerts, lists, eq, bluetooth, activity, scene, alert, song, theme |

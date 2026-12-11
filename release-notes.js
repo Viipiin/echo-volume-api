@@ -6,6 +6,38 @@
 // where (optional): the screen it's on, so people can find it
 const RELEASES = [
   {
+    version: '5.6.0', date: '2026-12-11',
+    headline: 'My Mix, smoother volume, one-tap timers and a bedtime fade',
+    items: [
+      { type: 'new', where: 'Home, music', text: 'My Mix: a third button next to the Surprise buttons. It plays your favourites, the songs you listen to the end and your recent plays, mixed with popular songs by the artists you like most, non-stop. Songs you keep skipping are left out, and it learns as you listen.' },
+      { type: 'improved', where: 'Home, music', text: 'After you play a song from search results, what comes next is more by that artist, plus results that are other songs, instead of other songs with the same title ("Qismat" no longer queues fifteen other "Qismat"s).' },
+      { type: 'improved', where: 'Volume', text: 'Volume no longer stalls Play and Next. Dragging a slider sends one change when you let go, clicks in a row send only the last one, and a change made right after Play waits a moment so Amazon doesn\'t throttle the two together.' },
+      { type: 'new', where: 'Home, music', text: 'While Amazon is busy and holds a command, the player says so and counts down ("Starting… Amazon is busy, ~40 s"), so a slow start doesn\'t look like nothing happened.' },
+      { type: 'new', where: 'Alarms & timers', text: 'One-tap timers: set the same named timer twice ("Geyser", 45 min) and it becomes a button under the form. ✕ removes one.' },
+      { type: 'improved', where: 'Alarms & timers, countdown card', text: 'Stop on a ringing timer also takes it off the list, so there\'s no Cancel to tap afterwards.' },
+      { type: 'new', where: 'Home, music', text: 'Bedtime fade: a sleep timer of 15 minutes or more turns the volume down step by step over its last 10-12 minutes, then pauses, and sets the volume back to where it was for next time. Change the volume yourself and the fade leaves it there.' },
+      { type: 'improved', where: 'Playlists, Up next, Surprise', text: 'A queue now stops after 3 songs in a row that don\'t start, and at once when the Amazon sign-in has expired, instead of running through its songs.' },
+      { type: 'improved', where: 'Moods', text: 'A phrase that doesn\'t play twice in a row is left out of the mood\'s mix for 30 days, then gets another chance.' },
+      { type: 'new', where: 'Settings', text: 'Once a week, a note on how Echo Volume did: the problems its diagnostics record found, or that there were none. Switch it off in Settings → Notifications.' },
+      { type: 'improved', where: 'Desktop app', text: 'The title bar no longer repeats the name and the page: the logo is in the menu, the page has its heading. The bar beside the page you\'re on no longer gets cut off at the window edge.' },
+    ],
+  },
+  {
+    version: '5.5.0', date: '2026-12-11',
+    headline: 'A diagnostics record, so problems can be found and fixed',
+    items: [
+      { type: 'new', where: 'Behind the scenes', text: 'Echo Volume now keeps a 14-day record of what your Echos actually do: songs starting, skipping and ending, how long Amazon held each command, and alarms rung and stopped. It flags known problems as they happen, such as a song cut short, a slow start or a Stop that didn\'t stop, so they can be found and fixed. Nothing extra is sent to Amazon.' },
+    ],
+  },
+  {
+    version: '5.4.1', date: '2026-12-11',
+    headline: 'Queues play every song to the end, and Stop silences a ringing timer',
+    items: [
+      { type: 'fixed', where: 'Playlists, Up next', text: 'After a song ended, the next one was sometimes skipped before it started (the Echo was still showing the song before), and the queue then ran one song out of step, cutting songs short. The same happened when Amazon held a play command for a while. Each song is now judged only once its own play command has gone out and it has started.' },
+      { type: 'fixed', where: 'Countdown card', text: 'Stop on the countdown card didn\'t silence a ringing timer, alarm or reminder: Amazon said OK and the Echo rang on. Stop now does what "Alexa, stop" does.' },
+    ],
+  },
+  {
     version: '5.4.0', date: '2026-11-04',
     headline: 'A countdown card for the last seconds of a timer, alarm or reminder',
     items: [

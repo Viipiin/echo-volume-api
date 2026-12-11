@@ -88,3 +88,8 @@ input.num { width: 72px; font-variant-numeric: tabular-nums; }
   .celist .arow { grid-template-columns: 1fr; grid-template-areas: "main" "sub" "act"; } /* birthdays: buttons under the text */
   .celist .aact { margin-top: 6px; flex-wrap: wrap; }
 }
+/* One-tap timers (named timers set twice) under the New form; ✕ removes one */
+.presets-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
+.presets-row .preset { display: inline-flex; gap: 2px; }
+.presets-row .chip.x { padding: 0 8px; color: var(--muted); }
+.presets-row .chip.x:hover { color: var(--danger); }

@@ -49,7 +49,7 @@
       if (act === 'dismiss') { dismiss(k); return remove(k); }
       c.busy = true; b.disabled = true;
       try {
-        if (act === 'stop') await api('/alerts/stop', { device: a.device });
+        if (act === 'stop') await api('/alerts/stop', { device: a.device, id: a.id });
         else if (a.type === 'alarm') await api('/alerts/toggle', { id: a.id, on: false }); // a one-time alarm: off, still in the list
         else await api('/alerts/delete', { id: a.id });
         dismiss(k); remove(k);
@@ -85,7 +85,7 @@
       sub.classList.remove('err');
       sub.textContent = phase === 'ringing' ? `Ringing on ${a.deviceName}` : `${a.type === 'timer' ? 'Ends' : 'Rings'} on ${a.deviceName}`;
       const btns = phase === 'ringing'
-        ? (canStop(a) ? `<button type="button" class="btn sm danger" data-act="stop">${icon('stop')}Stop</button>` : '')
+        ? (canStop(a) ? `<button type="button" class="btn sm danger" data-act="stop">${icon('stop')}${a.type === 'timer' ? 'Stop &amp; remove' : 'Stop'}</button>` : '')
         : (!a.repeating ? `<button type="button" class="btn sm" data-act="cancel">Cancel</button>` : '');
       el.querySelector('.cd-act').innerHTML = btns;
       live.textContent = phase === 'ringing' ? `${title(a)} ringing on ${a.deviceName}` : `${title(a)} ${a.type === 'timer' ? 'ends' : 'rings'} in ${Math.ceil((a.at - Date.now()) / 1000)} seconds`;

@@ -12,8 +12,10 @@
 // attach() routes alexa-remote2's single HTTP entry point (httpsGetCall) through the gate, so calls made inside
 // the library (sendSequenceCommand, getPlayerInfo, init...) are covered without changing each call site.
 
-function createLimiter({ baseGap = 1500, maxGap = 12000, readGap = 250, slowReadGap = 2000, cooldownMs = 60000, easeAfter = 5, log = () => {} } = {}) {
-  let gap = baseGap, cooldownUntil = 0, okStreak = 0, throttles = 0, lastThrottleAt = 0;
+// onChange(): the number of commands waiting changed, or a throttle hold started (server.js shows the wait in the player)
+function createLimiter({ baseGap = 1500, maxGap = 12000, readGap = 250, slowReadGap = 2000, cooldownMs = 60000, easeAfter = 5, log = () => {}, onChange = () => {}, now = Date.now } = {}) {
+  let gap = baseGap, cooldownUntil = 0, okStreak = 0, throttles = 0, lastThrottleAt = 0, heldUntil = 0;
+  const changed = () => { try { onChange(); } catch {} };
   let writeChain = Promise.resolve(), writeLast = 0, readNext = 0, waitingWrites = 0;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const cooling = () => Date.now() < cooldownUntil;
@@ -21,11 +23,13 @@ function createLimiter({ baseGap = 1500, maxGap = 12000, readGap = 250, slowRead
   // Commands: strictly one after another; the next starts `gap` after the previous one started and not before it ended
   function write(fn) {
     waitingWrites++;
+    changed();
     const run = writeChain.then(async () => {
       const wait = writeLast + gap - Date.now();
       if (wait > 0) await sleep(wait);
       writeLast = Date.now();
       waitingWrites--;
+      changed();
       return fn();
     });
     writeChain = run.catch(() => {});
@@ -38,14 +42,17 @@ function createLimiter({ baseGap = 1500, maxGap = 12000, readGap = 250, slowRead
     if (start > Date.now()) await sleep(start - Date.now());
     return fn();
   }
-  function throttled() {
-    const now = Date.now();
+  // holdMs: how long alexa-remote2 holds the throttled request before its one retry (the commands queue behind it)
+  function throttled(holdMs = 0) {
+    const t = now();
+    heldUntil = Math.max(heldUntil, t + holdMs);
     throttles++;
     okStreak = 0;
-    if (now - lastThrottleAt > 2000) gap = Math.min(maxGap, gap * 2); // one burst = one step up
-    lastThrottleAt = now;
-    cooldownUntil = now + cooldownMs;
+    if (t - lastThrottleAt > 2000) gap = Math.min(maxGap, gap * 2); // one burst = one step up
+    lastThrottleAt = t;
+    cooldownUntil = t + cooldownMs;
     log(`Amazon is throttling: commands now ${Math.round(gap / 100) / 10}s apart, reads slowed for ${Math.round(cooldownMs / 1000)}s`);
+    changed();
   }
   function wentThrough() {
     if (cooling() || gap === baseGap || ++okStreak < easeAfter) return;
@@ -55,8 +62,21 @@ function createLimiter({ baseGap = 1500, maxGap = 12000, readGap = 250, slowRead
   }
   // The library re-sent a request by itself (its retry after a throttle): the next command counts its gap from now
   const resent = () => { writeLast = Date.now(); };
-  const status = () => ({ gapMs: gap, throttledUntil: cooling() ? cooldownUntil : null, throttles, waitingCommands: waitingWrites });
-  return { write, read, throttled, wentThrough, resent, status };
+  // etaMs: about how long a command asked for now waits before it goes (what's held, then the queue ahead of it)
+  const status = () => {
+    const held = Math.max(0, heldUntil - now());
+    return { gapMs: gap, throttledUntil: cooling() ? cooldownUntil : null, throttles, waitingCommands: waitingWrites,
+      heldUntil: held ? heldUntil : null, etaMs: held + waitingWrites * gap };
+  };
+  // Settles once no command is waiting or on its way (volume-sender.js holds its value until then)
+  async function idle() {
+    for (;;) {
+      const chain = writeChain;
+      await chain;
+      if (chain === writeChain && !waitingWrites) return;
+    }
+  }
+  return { write, read, throttled, wentThrough, resent, status, idle };
 }
 
 // Commands: the behaviors API (sequences, play search phrases and their validation), the player's command

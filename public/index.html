@@ -23,8 +23,9 @@
 </head>
 <body>
 <div class="bgfx" aria-hidden="true"><i></i><i></i><i></i></div>
-<!-- Desktop app only: the window's own title bar (Windows draws the buttons at the right) -->
-<div class="titlebar" id="titlebar"><svg class="logo" aria-hidden="true"><use href="/icons.svg#logo"/></svg><span class="ttl"><span class="wordmark"><b>Echo</b> <span>Volume</span></span></span><span class="tsep" aria-hidden="true">·</span><span id="tbPage">Home</span></div>
+<!-- Desktop app only: the window's own title bar, a strip to drag the window by (Windows draws the buttons at the
+     right). No logo or page name: the sidebar shows the logo and the page shows its own heading. -->
+<div class="titlebar" id="titlebar" aria-hidden="true"></div>
 <div class="shell">
 <aside class="side" aria-label="Menu">
   <div class="brand"><svg class="logo" aria-hidden="true"><use href="/icons.svg#logo"/></svg><span class="l"><span class="wordmark"><b>Echo</b> <span>Volume</span></span></span></div>
@@ -128,7 +129,7 @@
       <span class="mopts">
         <label class="kind">Play on <select id="mDevice" aria-label="Play on device"></select></label>
         <label class="kind">Move to <select id="mMove" aria-label="Move the music to another Echo"></select></label>
-        <label class="kind">Sleep <select id="mSleep" aria-label="Sleep timer">
+        <label class="kind" title="15 minutes or more: the volume fades over the last minutes, then it pauses">Sleep <select id="mSleep" aria-label="Sleep timer">
           <option value="0">Off</option><option value="15">15 min</option><option value="30">30 min</option>
           <option value="45">45 min</option><option value="60">1 hour</option><option value="90">1.5 hours</option><option value="120">2 hours</option>
         </select> <small id="sleepLeft"></small></label>
@@ -141,6 +142,7 @@
         <button class="npfav nppl" id="npPl" hidden aria-label="Add this song to a playlist" title="Add to a playlist"><svg class="i" aria-hidden="true"><use href="/icons.svg#plus"/></svg></button>
         <div class="prog" id="npProg" hidden><small id="npPos">0:00</small><div class="bar"><div id="npBar"></div></div><small id="npLen">0:00</small></div>
         <div id="seekBadge" class="seekbadge" role="status" hidden></div>
+        <div id="gateWait" class="gatewait" role="status" hidden></div>
       </div>
       <div class="ctl">
         <button data-seek="-15" class="skip" aria-label="Back 15 seconds">−15</button>
@@ -170,6 +172,11 @@
       <button type="button" class="sbtn pod" data-surprise="podcast">
         <span class="sico" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="/icons.svg#mic"/></svg></span>
         <span class="stxt"><b>Surprise with a Podcast</b><small data-idle="Tech, AI &amp; history, back to back">Tech, AI &amp; history, back to back</small></span>
+        <span class="sbars" aria-hidden="true"><i></i><i></i><i></i></span>
+      </button>
+      <button type="button" class="sbtn mix" data-surprise="mymix">
+        <span class="sico" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="/icons.svg#heart"/></svg></span>
+        <span class="stxt"><b>My Mix</b><small data-idle="Your favourites and more like them">Your favourites and more like them</small></span>
         <span class="sbars" aria-hidden="true"><i></i><i></i><i></i></span>
       </button>
     </div>
