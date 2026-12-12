@@ -101,3 +101,47 @@ test('signedOut recognises an expired Amazon sign-in', () => {
   assert.equal(signedOut('Too many requests'), false);
   assert.equal(signedOut(null), false);
 });
+
+// 2026-12-12: server.js passed `podcast && fn`, i.e. false for a song; `false?.()` throws ("podcastMiss is not a
+// function", 108 times in 9 minutes), so no song was ever adopted and each was judged never-started at its end
+test('a song (no podcast check) is adopted when it starts', () => {
+  for (const podcastMiss of [false, null, undefined]) {
+    const state = { title: null, prevTitle: null, idle: 0, pos: null };
+    const r = judgeCheck(state, { state: 'PLAYING', infoText: { title: 'Kasoor' }, progress: { mediaProgress: 2, mediaLength: 197 } },
+      { since: 12000, now: NOW, title: 'Kasoor', podcastMiss });
+    assert.equal(r.act, 'adopt');
+    assert.equal(state.title, 'Kasoor');
+  }
+});
+
+const { titleBefore, longTrackDue } = require('../queue-logic');
+
+test('the song before counts when it was paused, not only playing, and only while the read is fresh', () => {
+  const read = (state, at) => ({ at, info: { state, infoText: { title: 'Na Tum Jano Na Hum' } } });
+  assert.equal(titleBefore(read('PLAYING', NOW - 5000), NOW), 'Na Tum Jano Na Hum');
+  assert.equal(titleBefore(read('PAUSED', NOW - 5000), NOW), 'Na Tum Jano Na Hum');
+  assert.equal(titleBefore(read('IDLE', NOW - 5000), NOW), null);
+  assert.equal(titleBefore(read('PAUSED', NOW - 40000), NOW), null);
+  assert.equal(titleBefore(undefined, NOW), null);
+});
+
+test('a song that never started while the Echo shows the paused song before moves on', () => {
+  const state = { title: null, prevTitle: 'Na Tum Jano Na Hum', idle: 0, pos: null };
+  const paused = { state: 'PAUSED', infoText: { title: 'Na Tum Jano Na Hum' }, progress: { mediaProgress: 147, mediaLength: 383 } };
+  const acts = [1, 2, 3].map(() => judgeCheck(state, paused, { since: 20000, now: NOW }).act);
+  assert.deepEqual(acts, ['wait', 'wait', 'next']);
+});
+
+// A mood phrase's turn ends after its tracks; a long-form track (White Noise 90 Minutes, an 8-hour ambient track) never
+// changes title, which held Study on one phrase for 8.8 hours
+test('a long-form track ends a mood phrase once its time is up; songs and an untimed phrase never do', () => {
+  const MIN = 60000;
+  const item = { sentAt: NOW - 21 * MIN, maxMs: 20 * MIN };
+  const long = { state: 'PLAYING', progress: { mediaProgress: 1200, mediaLength: 5415 } };
+  const song = { state: 'PLAYING', progress: { mediaProgress: 200, mediaLength: 240 } };
+  assert.equal(longTrackDue(item, long, NOW), true);
+  assert.equal(longTrackDue(item, song, NOW), false);
+  assert.equal(longTrackDue({ ...item, sentAt: NOW - 5 * MIN }, long, NOW), false);
+  assert.equal(longTrackDue({ sentAt: NOW - 600 * MIN, maxMs: null }, long, NOW), false);
+  assert.equal(longTrackDue({ sentAt: null, maxMs: 20 * MIN }, long, NOW), false);
+});

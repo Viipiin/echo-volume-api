@@ -34,7 +34,7 @@ const alexa = new Alexa();
 // Every request to Amazon goes through one gate (amazon-limiter.js): commands one at a time and spaced, reads spaced
 // and shared, all of it slower for a while after Amazon throttles
 const amazonGate = require('./amazon-limiter');
-const { judgeCheck, words, countMisses, signedOut, MISS_LIMIT } = require('./queue-logic');
+const { judgeCheck, words, countMisses, signedOut, MISS_LIMIT, titleBefore, longTrackDue } = require('./queue-logic');
 const { createVolumeSender, playTarget } = require('./volume-sender');
 const { upNext } = require('./up-next');
 const { fadeLength, fadePlan } = require('./bedtime');
@@ -819,8 +819,7 @@ async function playlistPlayItem(dev, list, index, fadeIn, item, logParent) {
   if (prev && prev !== run && prev.onEnd && prev.onEnd !== run.onEnd) { try { prev.onEnd(prev, 'replaced'); } catch {} } // another list took over
   // What the Echo plays before this item is asked for (from the checks, 5 s apart): Alexa answering "I couldn't
   // find…" leaves that playing, which must not pass for this item having started (mood-player.js, verify)
-  const was = nowCache[dev.serialNumber];
-  item.before = was && Date.now() - was.at < 30000 && was.info?.state === 'PLAYING' ? was.info.infoText?.title || null : null;
+  item.before = titleBefore(nowCache[dev.serialNumber]); // (paused counts too: queue-logic.js)
   run.prevTitle = run.prevTitle || item.before;
   item.sentAt = null; // set once the play command has gone (Amazon can hold it for a while)
   const want = item.title || item.query, at = { device: dev.serialNumber, src: 'queue', ref: logParent };
@@ -846,12 +845,12 @@ async function playlistPlayItem(dev, list, index, fadeIn, item, logParent) {
     await crossfadeIn(dev, run, fadeIn);
   } finally { run.fading = false; }
 }
-async function playlistStep(dir, fadeIn) {
+async function playlistStep(dir, fadeIn, why) {
   const run = plRun; if (!run) return;
-  // Why it moves on (run.why: the check's reason, a mood's, the crossfade's; else Next / Previous in the app), and how
-  // far into the song it was, for the diagnostics record's "cut short" check
+  // Why it moves on (why / run.why: the check's reason, a mood's, the crossfade's; else Next / Previous in the app), and
+  // how far into the song it was, for the diagnostics record's "cut short" check
   const last = run.pos, it = runItems(run)[run.index] || {};
-  const reason = run.why || (dir > 0 ? 'user-next' : 'user-previous');
+  const reason = why || run.why || (dir > 0 ? 'user-next' : 'user-previous');
   const pos = last ? Math.min(last.length, Math.round(last.progress + (Date.now() - last.at) / 1000)) : null, len = last?.length ?? null;
   diag.record('queue', { what: 'moved', idx: run.index, want: it.title || it.query, title: run.title,
     reason, started: !!run.title, station: !!run.station, pos, len }, { device: run.serial, src: 'queue', ref: run.logParent });
@@ -909,7 +908,7 @@ async function playlistCheck() {
     // What the Echo's report means for this song (queue-logic.js): wait, it started, it's playing, or move on / stop
     // Alexa didn't find the show and played something else ("empire" became a song, "the a16z show" another
     // podcast): on to the next one, unless that keeps happening
-    const podcastMiss = podcast && ((info) => {
+    const podcastMiss = !podcast ? null : ((info) => {
       const want = item || {}, got = words(info.infoText?.title);
       const same = words(`${want.title} ${want.query}`).some((w) => got.includes(w));
       if (/podcast/i.test(info.provider?.providerName || '') && same) { podMisses = 0; return false; }
@@ -948,7 +947,10 @@ async function stationCheck(run, i) {
     // Something other than Apple Music took over (radio, Bluetooth, a podcast asked for by voice): the mood ends
     if (run.title && !/apple/i.test(i.provider?.providerName || '')) { console.log(`Mood stopped: ${i.provider?.providerName || 'another source'} is playing`); return stopPlaylist(null, 'replaced'); }
     if (i.progress?.mediaLength > 0) run.pos = { at: Date.now(), progress: i.progress.mediaProgress || 0, length: i.progress.mediaLength };
-    if (title === run.title) return;
+    if (title === run.title) {
+      if (longTrackDue(item, i)) { run.why = 'mood-long-track'; await playlistStep(1); } // one track that would hold the mood for hours
+      return;
+    }
     const first = !run.title;
     run.title = title; run.tracks++;
     try { run.onTrack?.(run); } catch (e) { console.log('Queue track hook failed:', e.message); }

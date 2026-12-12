@@ -150,7 +150,8 @@
         <input type="range" class="slider" id="mfInt" min="1" max="5" step="1" value="${o.intensity}" aria-label="Intensity, calm to energetic" /></div>
       <div class="mf-row"><span class="label">Language</span><div class="chips">${[...(s.mixes || []), ...s.languages].map((l) => chip('lang', l.id, esc(l.name), o.language)).join('')}</div></div>
       <div class="mf-row"><span class="label">Vocals</span><span class="seg" role="group" aria-label="Vocals">${[['instrumental', 'Instrumental'], ['light', 'Light vocals'], ['any', 'Any']]
-        .map(([v, t]) => `<button type="button" data-voc="${v}" class="${v === o.vocals ? 'cur' : ''}" aria-pressed="${v === o.vocals}">${t}</button>`).join('')}</span></div>
+        .map(([v, t]) => `<button type="button" data-voc="${v}" class="${v === o.vocals ? 'cur' : ''}" aria-pressed="${v === o.vocals}">${t}</button>`).join('')}</span>
+        <p class="muted small mf-hint" id="mfVocHint" aria-live="polite"></p></div>
       <div class="mf-row"><div class="setrow"><span>Healing frequency<small>Mixed in every few tracks${m.frequencyRatio === 0 ? ' (all of it, for this mood)' : ''}</small></span>
         <label class="switch"><input type="checkbox" id="mfLayerOn" ${o.layer ? 'checked' : ''} aria-label="Healing frequency" /><span></span></label></div>
         <select class="input" id="mfLayer" aria-label="Frequency" ${o.layer ? '' : 'disabled'}>${safe.map((p) => `<option value="${esc(p.id)}" ${p.id === (o.layer || m.frequencyLayer || 'alpha') ? 'selected' : ''}>${esc(p.name)}${p.hz ? ` · ${esc(String(p.hz))} Hz` : ''} · ${esc(p.summary)}</option>`).join('')}
@@ -163,12 +164,24 @@
         <button type="submit" class="btn primary" id="mfPlay">${icon('play', 'sm')}Play ${esc(m.name)}</button></div>`;
     const sh = UI.sheet(body, { title: m.name });
     const pick = (attr, el) => { body.querySelectorAll(`[data-${attr}]`).forEach((b) => b.setAttribute('aria-pressed', b === el)); };
+    // Instrumental plays the mood's instrumental mixes and only the chosen language's own instrumentals (moods.js,
+    // phrasePool): say so, or picking Hindi with Instrumental looks broken
+    const vocHint = () => {
+      const voc = body.querySelector('[data-voc].cur')?.dataset.voc, lang = body.querySelector('[data-lang][aria-pressed="true"]')?.dataset.lang;
+      const langName = (id) => s.languages.find((l) => l.id === id)?.name || id;
+      const mix = (s.mixes || []).find((x) => x.id === lang); // "Mix: Hindi, English, Punjabi" doesn't read in a sentence
+      const name = mix ? mix.languages.map(langName).join(', ').replace(/, ([^,]*)$/, ' or $1') : langName(lang);
+      body.querySelector('#mfVocHint').textContent = voc === 'instrumental' && lang && lang !== 'instrumental'
+        ? `Instrumental mixes, with ${name} instrumentals where the mood has them. For ${name} singing, choose Light vocals or Any.` : '';
+    };
     body.addEventListener('click', (e) => {
       const c = e.target.closest('[data-dev], [data-lang], [data-sleep]');
       if (c) { const a = ['dev', 'lang', 'sleep'].find((k) => c.dataset[k] != null); pick(a, c); }
       const v = e.target.closest('[data-voc]');
       if (v) body.querySelectorAll('[data-voc]').forEach((b) => { b.classList.toggle('cur', b === v); b.setAttribute('aria-pressed', b === v); });
+      if (v || c?.dataset.lang != null) vocHint();
     });
+    vocHint();
     body.querySelector('#mfInt').oninput = (e) => { body.querySelector('#mfIntV').textContent = ENERGY[e.target.value]; };
     body.querySelector('#mfVol').oninput = (e) => { body.querySelector('#mfVolV').textContent = e.target.value; };
     body.querySelector('#mfLayerOn').onchange = (e) => { body.querySelector('#mfLayer').disabled = !e.target.checked; };
@@ -179,6 +192,7 @@
         device: val('dev'), moodId: m.id, intensity: +body.querySelector('#mfInt').value, language: val('lang'),
         vocals: body.querySelector('[data-voc].cur')?.dataset.voc, volume: +body.querySelector('#mfVol').value,
         frequencyLayer: body.querySelector('#mfLayerOn').checked ? body.querySelector('#mfLayer').value : null, sleepMinutes: +val('sleep') || 0,
+        remember: true, // this language becomes the default for the tray, the hotkey and scenes
       };
       const btn = body.querySelector('#mfPlay');
       btn.classList.add('busy'); btn.disabled = true;
@@ -194,6 +208,7 @@
         const r = await api('/moods/play', req);
         if (r.superseded || r.stopped) { sh.close(); return; } // replaced by another play, or stopped before it started
         S.now = r.now; S.data.last = { moodId: m.id, opts: r.now.opts };
+        if (req.language) S.data.prefs.language = req.language; // other moods' sheets open on it too
         sh.close(); renderNow(); ambience();
         if ($('mDevice') && [...$('mDevice').options].some((x) => x.value === req.device)) $('mDevice').value = req.device; // the music card follows
         setTimeout(refreshNow, 4000);

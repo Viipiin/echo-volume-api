@@ -34,6 +34,7 @@ const iconOf = (x) => (ICONS.includes(x?.icon) ? x.icon : EMOJI[String(x?.emoji 
 const m = (id, name, icon, group, energy, vocals, o, phrases) => ({
   id, name, icon, group, energy, vocals, description: o.desc, defaultVolume: o.vol, defaultSleepMinutes: o.sleep ?? null,
   timeOfDay: o.tod, days: o.days || 'any', accent: o.accent, frequencyLayer: o.freq ?? null, frequencyRatio: o.ratio ?? null, phrases,
+  ...(o.tracks && { tracksPerPhrase: o.tracks }), // a long, well-made playlist gets a longer turn than a search's mix
 });
 
 const BUILT_IN = [
@@ -41,8 +42,8 @@ const BUILT_IN = [
   m('study', 'Study', 'book', 'focus', 2, 'instrumental',
     { desc: 'Calm and steady, nothing to sing along to', vol: 3, sleep: 90, tod: ['morning', 'afternoon', 'evening'], days: 'weekday', accent: ['#2cc3f0', '#3b4bd8'], freq: 'alpha' }, {
       instrumental: ['lofi study beats', 'instrumental study music', 'peaceful piano for studying', 'calm study music|1', 'lofi hip hop for studying', 'ambient study music|1', 'classical music for studying', 'chillhop study beats|3'],
-      hindi: ['hindi lofi songs', 'bollywood lofi', 'hindi lofi study mix', 'soft hindi instrumental', 'arijit singh lofi', 'bollywood flute instrumental|1'],
-      english: ['acoustic study songs', 'soft acoustic covers', 'chill indie for studying', 'coffee shop acoustic', 'soft pop for studying', 'mellow acoustic songs'],
+      hindi: ['bollywood lofi', 'hindi lofi study mix', 'hariprasad chaurasia|1', 'arijit singh lofi', 'bollywood flute instrumental|1'],
+      english: ['acoustic study songs', 'soft acoustic covers', 'chill indie for studying', 'coffee shop acoustic', 'soft pop for studying', 'jack johnson'],
       punjabi: ['punjabi lofi songs', 'punjabi lofi chill', 'slowed punjabi lofi', 'soft punjabi songs', 'punjabi acoustic songs', 'diljit dosanjh lofi'],
       sufiGhazal: ['sufi ney flute', 'sarangi', 'sufi lofi', 'soft ghazals', 'jagjit singh ghazals|1', 'sitar'],
     }),
@@ -56,7 +57,7 @@ const BUILT_IN = [
     }),
   m('reading', 'Reading', 'book-open', 'focus', 1, 'instrumental',
     { desc: 'Quiet, warm and out of the way', vol: 2, sleep: 60, tod: ['evening', 'night', 'afternoon'], accent: ['#f5c26b', '#8b5e34'], freq: 'hz432' }, {
-      instrumental: ['peaceful piano', 'classical music for reading', 'soft piano music', 'calm classical music', 'quiet jazz piano|2', 'ambient piano', 'cello and piano', 'chopin nocturnes'],
+      instrumental: ['peaceful piano', 'classical music for reading', 'soft piano music', 'calm classical music', 'bill evans|2', 'ambient piano', 'cello and piano', 'chopin nocturnes'],
       hindi: ['soft hindi songs', 'hindi acoustic songs', 'old hindi songs soft', 'hindi unplugged', 'lata mangeshkar soft songs', 'bollywood piano instrumental'],
       english: ['soft acoustic songs', 'quiet indie folk', 'acoustic covers', 'mellow folk songs', 'coffee house acoustic', 'soft jazz vocals|2'],
       punjabi: ['soft punjabi songs', 'punjabi acoustic', 'punjabi folk soft', 'satinder sartaaj songs', 'punjabi unplugged', 'gurdas maan soft songs'],
@@ -64,7 +65,7 @@ const BUILT_IN = [
     }),
   m('creative', 'Creative Flow', 'palette', 'focus', 3, 'light',
     { desc: 'Bright and moving, ideas welcome', vol: 4, tod: ['morning', 'afternoon'], accent: ['#f472b6', '#8b5cf6'], freq: 'alpha' }, {
-      instrumental: ['creative flow music', 'chillhop', 'jazzhop', 'nu jazz instrumental', 'upbeat lofi|4', 'future bass chill|4', 'neo soul instrumental', 'electronic chill instrumental'],
+      instrumental: ['creative flow music', 'chillhop', 'jazzhop', 'nu jazz instrumental', 'upbeat lofi|4', 'future bass chill|4', 'khruangbin', 'electronic chill instrumental'],
       hindi: ['hindi indie songs', 'prateek kuhad songs', 'hindi indie pop', 'anuv jain songs', 'the local train songs|4', 'bollywood indie'],
       english: ['indie pop', 'feel good indie', 'alt pop', 'indie dance|4', 'dream pop', 'bedroom pop'],
       punjabi: ['punjabi indie', 'punjabi pop', 'punjabi chill pop', 'ap dhillon songs', 'punjabi rnb', 'karan aujla chill songs'],
@@ -106,7 +107,7 @@ const BUILT_IN = [
     }),
   m('sunday', 'Sunday Morning', 'sun', 'relax', 2, 'any',
     { desc: 'Slow start, coffee, sunshine', vol: 3, tod: ['early', 'morning'], days: 'weekend', accent: ['#fde68a', '#fb7185'], freq: 'hz528', ratio: 4 }, {
-      instrumental: ['sunday morning jazz', 'morning acoustic', 'sunday morning coffee', 'brunch jazz', 'bossa nova morning', 'peaceful morning piano', 'acoustic guitar morning', 'morning lofi'],
+      instrumental: ['sunday morning jazz', 'morning acoustic', 'sunday morning coffee', 'brunch jazz', 'bossa nova morning', 'peaceful morning piano', 'tommy emmanuel', 'morning lofi'],
       hindi: ['lucky ali', 'mohit chauhan', 'shreya ghoshal', 'bollywood sunday songs', 'hindi acoustic morning', 'rd burman songs'],
       english: ['sunday morning songs', 'lazy sunday', 'acoustic morning', 'sunday brunch songs', 'feel good folk', 'soft morning pop'],
       punjabi: ['punjabi morning songs', 'soft punjabi songs', 'punjabi folk', 'punjabi acoustic', 'satinder sartaaj songs', 'punjabi sunday'],
@@ -134,9 +135,9 @@ const BUILT_IN = [
     { desc: 'Devotional and uplifting', vol: 3, tod: ['early', 'morning', 'evening'], accent: ['#fbbf24', '#f97316'], freq: 'om', ratio: 3 }, {
       instrumental: ['spiritual music', 'devotional instrumental', 'temple music', 'peaceful spiritual music', 'sitar spiritual', 'flute devotional'],
       hindi: ['bhajans', 'anuradha paudwal', 'hindi devotional songs', 'krishna bhajans', 'shiv bhajans', 'aarti songs'],
-      english: ['gratitude songs', 'uplifting songs', 'spiritual songs', 'gospel', 'hymns', 'inspirational songs'],
+      english: ['gratitude songs', 'uplifting songs', 'deva premal', 'gospel', 'hymns', 'inspirational songs'],
       punjabi: ['gurbani', 'shabad kirtan', 'waheguru simran', 'gurbani kirtan', 'punjabi devotional', 'dhan guru nanak'],
-      sufiGhazal: ['qawwali', 'nusrat fateh ali khan', 'sufi devotional', 'abida parveen', 'sabri brothers qawwali', 'sufi kalam'],
+      sufiGhazal: ['qawwali', 'nusrat fateh ali khan', 'wadali brothers', 'abida parveen', 'sabri brothers qawwali', 'sufi kalam'],
     }),
   m('sleep', 'Sleep', 'moon', 'mind', 1, 'instrumental',
     { desc: 'Fade into the night', vol: 2, sleep: 45, tod: ['night', 'late'], accent: ['#6366f1', '#0f172a'], freq: 'delta', ratio: 0 }, {
@@ -182,6 +183,17 @@ const BUILT_IN = [
       sufiGhazal: ['qawwali party', 'sufi remix', 'coke studio party', 'sufi dance', 'mast qalandar', 'sufi trance'],
     }),
 
+  // Apple Music's Spatial Audio playlists, by their exact names: each one played on the Echo (2026-12-12), unlike
+  // descriptions. "Hits in Spatial Audio" didn't (Alexa took "in spatial audio" for a speaker name), so test a name on
+  // the Echo before adding it. "shuffle": asked by name, a playlist starts at its first song every time. The Echo plays
+  // these in stereo: Alexa doesn't pass Dolby Atmos through, but the tracks are the big, modern mixes.
+  m('dance', 'Dance', 'headphones', 'energy', 5, 'any',
+    { desc: 'Spatial Audio dance and pop: big, polished sound', vol: 5, tod: ['evening', 'night'], accent: ['#22d3ee', '#a855f7'], freq: null, tracks: 8 }, {
+      english: ['shuffle dance in spatial audio', 'shuffle pop in spatial audio'],
+      hindi: ['shuffle bollywood in spatial audio'],
+      punjabi: ['shuffle punjabi in spatial audio'],
+    }),
+
   // ---------- Emotion ----------
   m('romantic', 'Romantic', 'heart', 'emotion', 2, 'any',
     { desc: 'Love songs, soft and warm', vol: 3, tod: ['evening', 'night'], accent: ['#fb7185', '#be123c'], freq: null }, {
@@ -210,7 +222,7 @@ const BUILT_IN = [
   m('feelgood', 'Feel-Good', 'smile', 'emotion', 4, 'any',
     { desc: 'Smiles guaranteed', vol: 5, tod: ['morning', 'afternoon', 'evening'], accent: ['#facc15', '#22c55e'], freq: null }, {
       instrumental: ['happy instrumental', 'feel good instrumental', 'upbeat acoustic', 'happy ukulele', 'feel good jazz', 'sunny lofi'],
-      hindi: ['hindi feel good songs', 'bollywood happy songs', 'hindi happy hits', 'bollywood feel good', 'pritam happy songs', 'hindi upbeat songs'],
+      hindi: ['hindi feel good songs', 'vishal-shekhar', 'shankar-ehsaan-loy', 'bollywood feel good', 'pritam happy songs', 'amit trivedi'],
       english: ['feel good songs', 'happy hits', 'good vibes', 'feel good pop', 'happy indie', 'feel good classics'],
       punjabi: ['punjabi feel good songs', 'punjabi happy songs', 'diljit dosanjh', 'punjabi upbeat', 'happy punjabi hits', 'punjabi pop'],
       sufiGhazal: ['happy sufi songs', 'upbeat qawwali', 'coke studio feel good', 'sufi pop', 'kailash kher happy', 'sufi celebration'],
@@ -344,16 +356,34 @@ function migrate(raw, log = () => {}) {
 // starts its count over. state.retired: "moodId|phrase" → { n (misses in a row), at (when retired) }
 const RETIRE_AFTER = 2, RETIRE_DAYS = 30;
 const expired = (r, now) => !r.at || now - r.at >= RETIRE_DAYS * 86400000;
-// → 'retired' when this miss retired it
-function notePhrase(state, key, ok, now = Date.now()) {
+// → 'retired' when this miss retired it. definite: Alexa answered "I couldn't find any … on Apple Music", which is
+// Apple Music's answer, not a hiccup, so it retires the phrase at once (December 2026: "sufi devotional" and three
+// others came up again the same morning after their first "couldn't find")
+function notePhrase(state, key, ok, now = Date.now(), { definite = false } = {}) {
   const all = (state.retired ||= {});
   if (ok) { delete all[key]; return null; }
   const r = (all[key] ||= { n: 0 });
-  r.n++;
+  r.n = definite ? Math.max(r.n + 1, RETIRE_AFTER) : r.n + 1;
   if (r.n >= RETIRE_AFTER && expired(r, now)) { r.at = now; return 'retired'; }
   return null;
 }
 const isRetired = (state, key, now = Date.now()) => { const r = state.retired?.[key]; return !!r && r.n >= RETIRE_AFTER && !expired(r, now); };
+
+// ---------- the phrases a mood can play, for the options chosen (mood-player.js picks from them) ----------
+// Vocals decide which lists: instrumental → the instrumental list, plus the chosen language's own instrumentals
+// (Reading in Hindi played "quiet jazz piano": the language was ignored altogether); light → instrumental and the
+// language; any → the language. Each phrase keeps its language, so a mix can take turns between them.
+const INSTRUMENTAL = /\b(instrumental|piano|flute|sitar|santoor|sarangi|shehnai|violin|cello|bansuri|tumbi|saxophone)\b/;
+function phrasePool(m, o) {
+  const parse = (s, lang) => { const [text, e] = s.split('|'); return { text, energy: Number(e) || m.energy, lang }; };
+  const take = (l, keep = () => true) => (m.phrases[l] || []).map((x) => parse(x, l)).filter(keep);
+  const chosen = languagesOf(o.language).filter((l) => l !== 'instrumental');
+  let list = o.vocals === 'instrumental' ? [...take('instrumental'), ...chosen.flatMap((l) => take(l, (x) => INSTRUMENTAL.test(x.text)))]
+    : o.vocals === 'light' ? ['instrumental', ...chosen].flatMap((l) => take(l))
+      : languagesOf(o.language).flatMap((l) => take(l));
+  if (!list.length) list = Object.keys(m.phrases).flatMap((l) => take(l)); // nothing in that language: any
+  return list;
+}
 
 // The moods to show and play: built-ins (with the user's changes, minus deleted ones), then the user's own
 function resolveMoods(state) {
@@ -394,4 +424,4 @@ function suggestMood(now, state, moods = resolveMoods(state)) {
   return { part, suggestions: scored.sort((a, b) => b.score - a.score).slice(0, 3).map(({ moodId, reason }) => ({ moodId, reason })) };
 }
 
-module.exports = { GROUPS, LANGUAGES, MIXES, languageOk, languagesOf, VOCALS, ICONS, BUILT_IN, LIMITS, validateMood, migrate, resolveMoods, builtInMood, suggestMood, partOfDay, DEFAULT_STATE, cleanPhrase, notePhrase, isRetired, RETIRE_AFTER, RETIRE_DAYS };
+module.exports = { GROUPS, LANGUAGES, MIXES, languageOk, languagesOf, VOCALS, ICONS, BUILT_IN, LIMITS, validateMood, migrate, resolveMoods, builtInMood, suggestMood, partOfDay, DEFAULT_STATE, cleanPhrase, notePhrase, isRetired, RETIRE_AFTER, RETIRE_DAYS, phrasePool };

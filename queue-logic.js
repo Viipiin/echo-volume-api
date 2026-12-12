@@ -23,7 +23,8 @@ function judgeCheck(state, info, { since = 0, now = Date.now(), title = info?.in
     const first = !state.title;
     // A podcast Alexa resolved to something else: on to the next, leaving the run as it was (its title stays the
     // song before's for the next item's stale check)
-    if (first && podcastMiss?.(i)) return { act: 'next', reason: 'podcast-miss' };
+    // (only a function asks: a song's caller may hand false, and `false?.()` throws)
+    if (first && typeof podcastMiss === 'function' && podcastMiss(i)) return { act: 'next', reason: 'podcast-miss' };
     if (first) state.title = title;
     if (title !== state.title) return { act: 'next', reason: 'outside' }; // it moved on to something else
     if (i.progress?.mediaLength > 0) state.pos = { at: now, progress: i.progress.mediaProgress || 0, length: i.progress.mediaLength };
@@ -50,7 +51,22 @@ function countMisses(misses, d) {
   if (d.act !== 'next' || !['stale', 'never-started'].includes(d.reason)) return { misses, stop: false };
   return { misses: misses + 1, stop: misses + 1 >= MISS_LIMIT };
 }
+// What the Echo showed before an item was asked for (server.js keeps the last player read per Echo: { at, info }).
+// A paused song counts as well as a playing one: Alexa answering "I couldn't find…" leaves it there, and it must not
+// pass for the new item, nor for someone pausing it. Only a read from the last 30 s.
+function titleBefore(read, now = Date.now()) {
+  const i = read?.info;
+  return read && now - read.at < 30000 && ['PLAYING', 'PAUSED'].includes(i?.state) ? i.infoText?.title || null : null;
+}
+// A Mood phrase's turn ends after its tracks (title changes), but a long-form track (White Noise 90 Minutes, an
+// 8-hour ambient mix) never changes title: past the item's maxMs, a track longer than LONG_TRACK_S ends the turn.
+// Songs of normal length still play to their end.
+const LONG_TRACK_S = 900;
+function longTrackDue(item, info, now = Date.now()) {
+  if (!item?.maxMs || !item.sentAt || info?.state !== 'PLAYING') return false;
+  return (info.progress?.mediaLength || 0) > LONG_TRACK_S && now - item.sentAt > item.maxMs;
+}
 // Amazon's answer when the sign-in has expired (alexa-remote2: "401 Unauthorized"): no song will start until it's renewed
 const signedOut = (error) => /401|unauthori[sz]ed/i.test(String(error || ''));
 
-module.exports = { judgeCheck, words, countMisses, signedOut, MISS_LIMIT };
+module.exports = { judgeCheck, words, countMisses, signedOut, MISS_LIMIT, titleBefore, longTrackDue, LONG_TRACK_S };
