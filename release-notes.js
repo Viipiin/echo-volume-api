@@ -6,6 +6,20 @@
 // where (optional): the screen it's on, so people can find it
 const RELEASES = [
   {
+    version: '5.6.1', date: '2026-12-12',
+    headline: 'Queues play through again, moods keep moving, and a new Dance mood',
+    items: [
+      { type: 'new', where: 'Moods', text: 'Dance: Apple Music\'s Spatial Audio playlists (Dance, Pop, Bollywood and Punjabi), shuffled, eight songs from each before the next. Big, polished modern mixes; the Echo plays them in stereo, as Alexa doesn\'t pass Dolby Atmos through.' },
+      { type: 'fixed', where: 'Playlists, Up next, Surprise, My Mix', text: '5.6.0 checked each song wrongly once it had started: songs that played to the end were counted as "never started", crossfade didn\'t happen, and a queue could stop by itself after 3 songs. Queues play through again.' },
+      { type: 'fixed', where: 'Playlists, Up next, Moods', text: 'A song or mood that Alexa never starts while the Echo still shows a paused track is now noticed and skipped, instead of waiting forever.' },
+      { type: 'improved', where: 'Moods', text: 'A phrase Alexa answers "I couldn\'t find…" for is left out of that mood for 30 days at once, instead of after the second miss. 11 built-in phrases Apple Music didn\'t have are replaced by artist names.' },
+      { type: 'improved', where: 'Moods', text: 'A very long track (90 minutes of white noise, an 8-hour ambient mix) no longer holds a mood on one phrase for hours: after 20 minutes (8 for a healing frequency) the mood moves to its next phrase. Meditate and Sleep keep long tracks.' },
+      { type: 'improved', where: 'Moods', text: 'Instrumental now also plays the chosen language\'s own instrumentals (flute, sitar, piano…), and the play sheet says what Instrumental does.' },
+      { type: 'fixed', where: 'Moods, Tray, Scenes', text: 'The language you pick on the Moods screen is remembered for the tray menu, the Ctrl+Alt+M hotkey and scenes, so "Language from the Moods screen" now does what it says.' },
+      { type: 'fixed', where: 'Moods', text: 'Mix takes turns between Hindi, English and Punjabi again after a few hours of listening, instead of getting stuck on one language.' },
+    ],
+  },
+  {
     version: '5.6.0', date: '2026-12-11',
     headline: 'My Mix, smoother volume, one-tap timers and a bedtime fade',
     items: [
