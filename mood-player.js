@@ -23,22 +23,15 @@ module.exports = function moodPlayer(ctx) {
     return m;
   };
   const SKIP_MS = 20000, DONE_MS = 180000, VERIFY_MS = 12000, MAX_FAILS = 3, NOT_FOUND = -3, TRACKS_PER_PHRASE = 4, SETTLE_MS = 400, SEEN_MS = M.LIMITS.seenDays * 86400000;
+  const PHRASE_MAX_MS = 20 * 60000, FREQ_MAX_MS = 8 * 60000;
 
   let cur = null; // the mood playing: { serial, device, mood, opts, item, startedAt, phraseAt, tracks, fails, ratio, layer, cadence }
   let gen = 0; // newer play requests win over older ones still waiting for the volume
   const logs = new Map(); // activity entry id → { mood, query } of each recent phrase, for Alexa's reply (onNotFound)
 
   // ---------- phrases ----------
-  const parse = (s) => { const [text, e] = s.split('|'); return { text, energy: Number(e) || null }; };
   const key = (m, text) => `${m.id}|${text}`;
-  // Each phrase keeps its language, so a mix can take turns between them
-  function pool(m, o) {
-    const chosen = M.languagesOf(o.language);
-    const langs = o.vocals === 'instrumental' ? ['instrumental'] : o.vocals === 'light' ? ['instrumental', ...chosen] : chosen;
-    let list = langs.flatMap((l) => (m.phrases[l] || []).map((x) => ({ ...parse(x), lang: l })));
-    if (!list.length) list = Object.entries(m.phrases).flatMap(([l, ps]) => ps.map((x) => ({ ...parse(x), lang: l }))); // nothing in that language: any
-    return list.map((x) => ({ ...x, energy: x.energy || m.energy }));
-  }
+  const pool = M.phrasePool; // the phrases for the vocals and language chosen, each with its language (moods.js)
   const weighted = (items, w) => {
     const ws = items.map(w), total = ws.reduce((a, b) => a + b, 0);
     let r = Math.random() * total;
@@ -50,15 +43,21 @@ module.exports = function moodPlayer(ctx) {
   // language gets an even share however many phrases it has.
   function pickMood(m, o, avoid, lastLang) {
     const s = state(), scores = s.scores[m.id] || {}, now = Date.now();
-    const all = pool(m, o).filter((x) => !avoid.has(x.text) && !M.isRetired(s, key(m, x.text), now)); // (all retired: the fallback below)
-    const fresh = all.filter((x) => !(now - (s.seen[key(m, x.text)] || 0) < SEEN_MS));
-    let from = fresh.length ? fresh : (all.length ? all : pool(m, o)).sort((a, b) => (s.seen[key(m, a.text)] || 0) - (s.seen[key(m, b.text)] || 0)).slice(0, 3);
+    const live = pool(m, o).filter((x) => !M.isRetired(s, key(m, x.text), now));
+    let base = live.length ? live : pool(m, o); // (all retired: still something)
+    // The language first, then what's not just played and fresh in it: filtering first left only one language once
+    // another's phrases had all been heard (Lounge in a mix: Punjabi 9 times running), or had all just played
+    // (Dance has one playlist for Hindi and one for Punjabi: English twice running)
     if (M.languagesOf(o.language).length > 1) {
-      const langs = [...new Set(from.map((x) => x.lang))];
+      const langs = [...new Set(base.map((x) => x.lang))];
       const turn = langs.length > 1 ? langs.filter((l) => l !== lastLang) : langs;
       const lang = turn[Math.floor(Math.random() * turn.length)];
-      from = from.filter((x) => x.lang === lang);
+      base = base.filter((x) => x.lang === lang);
     }
+    const notLast = base.filter((x) => !avoid.has(x.text));
+    if (notLast.length) base = notLast;
+    const fresh = base.filter((x) => !(now - (s.seen[key(m, x.text)] || 0) < SEEN_MS));
+    const from = fresh.length ? fresh : base.sort((a, b) => (s.seen[key(m, a.text)] || 0) - (s.seen[key(m, b.text)] || 0)).slice(0, 3);
     return weighted(from, (x) => Math.exp((scores[x.text] || 0) / 2) * Math.exp(-((x.energy - o.intensity) ** 2) / 2));
   }
   function pickFrequency(layer, avoid) {
@@ -72,8 +71,12 @@ module.exports = function moodPlayer(ctx) {
       const freqTurn = c.layer && (c.ratio === 0 || c.cadence === 'freq');
       const pick = freqTurn ? pickFrequency(c.layer, avoid) : pickMood(c.mood, c.opts, avoid, c.lastLang);
       if (pick.lang) c.lastLang = pick.lang;
-      const tracks = freqTurn ? (c.ratio === 0 ? 3 : 1) : c.layer ? c.ratio : TRACKS_PER_PHRASE;
-      out.push({ type: 'phrase', query: pick.text, title: pick.text, layer: freqTurn ? 'frequency' : 'mood', tracks });
+      const tracks = freqTurn ? (c.ratio === 0 ? 3 : 1) : c.layer ? c.ratio : c.mood.tracksPerPhrase || TRACKS_PER_PHRASE;
+      // A long-form track never changes title, so its turn also ends by time (queue-logic.js, longTrackDue): a
+      // frequency track is a short interlude, a phrase a few songs' worth. Not for a mood that's all frequency
+      // (Meditate, Sleep: frequencyRatio 0), where one long track is the point.
+      const maxMs = c.mood.frequencyRatio === 0 || c.ratio === 0 ? null : freqTurn ? FREQ_MAX_MS : PHRASE_MAX_MS;
+      out.push({ type: 'phrase', query: pick.text, title: pick.text, layer: freqTurn ? 'frequency' : 'mood', tracks, maxMs });
       if (c.layer && c.ratio > 0) c.cadence = freqTurn ? 'mood' : 'freq';
       avoid.add(pick.text);
       (c.queued ||= []).push(pick.text);
@@ -179,28 +182,30 @@ module.exports = function moodPlayer(ctx) {
     };
     setTimeout(check, VERIFY_MS).unref?.();
   }
-  // This phrase didn't play: no score (Alexa's reply decides that, onNotFound), on to the next one
-  function fail(c, item, why) {
+  // This phrase didn't play: no score (Alexa's reply decides that, onNotFound), on to the next one. definite: Alexa
+  // said it couldn't find it.
+  function fail(c, item, why, definite = false) {
     c.fails = (c.fails || 0) + 1;
     (c.failed ||= []).push(item.query);
     item.finished = true;
     console.log(`Mood "${c.mood.name}": "${item.query}" didn't start: ${why}`);
     activity.note(item.log, `${why}: trying the next phrase`, 'problem');
-    if (item.layer === 'mood') missed(c.mood, item.query, item.log);
+    if (item.layer === 'mood') missed(c.mood, item.query, item.log, definite);
     if (c.fails >= MAX_FAILS) {
       // Most often Alexa answered "I couldn't find any …": Apple Music only finds artist, song, album and playlist names
       c.error = `Nothing started on ${c.device} for "${c.failed.slice(-MAX_FAILS).join('", "')}". If Alexa said "I couldn't find…", edit the mood's phrases to artist, song, album or playlist names. Otherwise check that the Echo is online and Apple Music is linked in the Alexa app (Settings → Music & Podcasts).`;
       return stopPlaylist(c.serial, 'error');
     }
-    playlistStep(1).catch((e) => console.log('Mood: next phrase failed:', e.message));
+    playlistStep(1, undefined, definite ? 'mood-not-found' : 'mood-not-started').catch((e) => console.log('Mood: next phrase failed:', e.message));
   }
-  // A mood phrase that didn't play: counted once per turn; the second miss in a row retires it (moods.js, notePhrase)
-  function missed(m, query, log) {
-    const retired = M.notePhrase(state(), key(m, query), false) === 'retired';
+  // A mood phrase that didn't play: the second miss in a row retires it, Alexa's "I couldn't find" at once
+  // (moods.js, notePhrase)
+  function missed(m, query, log, definite = false) {
+    const retired = M.notePhrase(state(), key(m, query), false, Date.now(), { definite }) === 'retired';
     saveStore();
     if (!retired) return;
-    console.log(`Mood "${m.name}": retired "${query}" (didn't play twice in a row)`);
-    activity.note(log, `Retired for ${M.RETIRE_DAYS} days: it didn't play twice in a row, so the mix leaves it out`, 'problem');
+    console.log(`Mood "${m.name}": retired "${query}" (${definite ? 'Apple Music doesn\'t have it' : 'didn\'t play twice in a row'})`);
+    activity.note(log, `Retired for ${M.RETIRE_DAYS} days: ${definite ? 'Apple Music doesn\'t have it' : 'it didn\'t play twice in a row'}, so the mix leaves it out`, 'problem');
   }
   function prune() {
     const s = state(), old = Date.now() - SEEN_MS;
@@ -257,6 +262,9 @@ module.exports = function moodPlayer(ctx) {
     }
     c.sleepAt = setSleep(dev, opts.sleepMinutes || 0);
     s.last = { moodId: m.id, serial: dev.serialNumber, opts, at: Date.now() };
+    // The language picked on the Moods screen becomes the one moods play in from the tray, the hotkey and scenes
+    // ("Language from the Moods screen"); it was never kept, so those always played the default
+    if (input.remember) s.prefs.language = opts.language;
     saveStore();
     emit('start', { notify: !!store.notify.moods });
     return { device: dev.accountName, moodId: m.id, playing: c.item?.query || items[0].query, sleepAt: c.sleepAt, now: now() };
@@ -361,10 +369,12 @@ module.exports = function moodPlayer(ctx) {
       logs.delete(entry.id);
       score(p.mood, p.query, NOT_FOUND);
       saveStore();
-      activity.note(entry, 'Apple Music doesn\'t have this phrase: it will rarely be picked again');
+      activity.note(entry, 'Apple Music doesn\'t have this phrase');
       const c = cur;
-      if (c && c.item?.log === entry && !c.item.finished) fail(c, c.item, 'Alexa couldn\'t find it on Apple Music');
-      else if (!p.item?.finished) missed(p.mood, p.query, entry); // (no longer the one playing, and never judged: counted here)
+      if (c && c.item?.log === entry && !c.item.finished) fail(c, c.item, 'Alexa couldn\'t find it on Apple Music', true);
+      // No longer the one playing, or already judged (the start check often gets there before the reply): retired all
+      // the same, since the reply is the only sure word on it
+      else missed(p.mood, p.query, entry, true);
     },
     // A song favourited while a mood plays (on the Echo music plays on)
     onFavorite() { const c = cur; if (c && c.item?.layer === 'mood' && c.serial === store.musicDevice) { score(c.mood, c.item.query, 1); saveStore(); } },
